@@ -1,0 +1,16 @@
+version: '3.8'
+
+services:
+  hermes-api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - DATABASE_URL=sqlite:////data/users.db
+    volumes:
+      - hermes_data:/data
+    restart: unless-stopped
+
+volumes:
+  hermes_data:

@@ -1,0 +1,8 @@
+{
+    "sources": [
+        {
+            "name": "remoteok",
+            "url": "https://remoteok.com/api"
+        }
+    ]
+}

@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hermes Career OS</title>
+    <style>
+      body { font-family: Arial, sans-serif; margin: 2rem; background: #0f172a; color: #f8fafc; }
+      .card { background: #111827; padding: 1.5rem; border-radius: 12px; margin-bottom: 1rem; }
+      button { padding: 0.6rem 1rem; border: none; border-radius: 8px; background: #2563eb; color: white; cursor: pointer; }
+      textarea { width: 100%; min-height: 120px; border-radius: 8px; padding: 0.75rem; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>Hermes Career OS</h1>
+      <p>Resume analysis and career guidance are available through the backend API.</p>
+    </div>
+    <div class="card">
+      <h2>Ask Hermes</h2>
+      <textarea id="message">What should I focus on next in my career?</textarea>
+      <br /><br />
+      <button onclick="askHermes()">Send</button>
+      <pre id="response"></pre>
+    </div>
+    <script>
+      async function askHermes() {
+        const message = document.getElementById('message').value;
+        const response = await fetch('/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message })
+        });
+        const data = await response.json();
+        document.getElementById('response').textContent = data.response || 'No response';
+      }
+    </script>
+  </body>
+</html>
