@@ -12,5 +12,19 @@ services:
       - hermes_data:/data
     restart: unless-stopped
 
+  hermes-bot:
+    build: .
+    command: ["python", "main.py"]
+    environment:
+      - TELEGRAM_TOKEN=${TELEGRAM_TOKEN}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - DATABASE_URL=sqlite:////data/users.db
+      - DAILY_JOBS_HOUR=${DAILY_JOBS_HOUR:-9}
+      - DAILY_JOBS_MINUTE=${DAILY_JOBS_MINUTE:-0}
+      - DAILY_JOBS_TIMEZONE=${DAILY_JOBS_TIMEZONE:-Asia/Kolkata}
+    volumes:
+      - hermes_data:/data
+    restart: unless-stopped
+
 volumes:
   hermes_data:

@@ -49,6 +49,14 @@ def test_registry():
     assert registry.get("missing") is None
 
 
+def test_parse_skills():
+    from database.crud import parse_skills
+
+    assert parse_skills("['Python', 'SQL']") == ["Python", "SQL"]
+    assert parse_skills("Python, SQL, FastAPI") == ["Python", "SQL", "FastAPI"]
+    assert parse_skills("") == []
+
+
 def test_hermes_initialization():
     hermes = Hermes()
     assert hermes.llm is not None

@@ -1,10 +1,31 @@
 from __future__ import annotations
 
-from typing import Any, Optional
+import ast
+from typing import Any, List, Optional
 
 from sqlalchemy.orm import Session
 
 from database.models import AnalyticsEntry, Application, Job, User
+
+
+def parse_skills(skills_str: str) -> List[str]:
+    if not skills_str:
+        return []
+
+    skills_str = skills_str.strip()
+    if skills_str.startswith("["):
+        try:
+            parsed = ast.literal_eval(skills_str)
+            if isinstance(parsed, list):
+                return [str(skill).strip() for skill in parsed if str(skill).strip()]
+        except (ValueError, SyntaxError):
+            pass
+
+    return [
+        skill.strip()
+        for skill in skills_str.replace("[", "").replace("]", "").split(",")
+        if skill.strip()
+    ]
 
 
 def get_or_create_user(db: Session, telegram_id: str, name: str) -> User:

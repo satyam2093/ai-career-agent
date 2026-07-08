@@ -1,0 +1,15 @@
+[Unit]
+Description=Hermes Career OS Telegram Bot and Daily Scheduler
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+WorkingDirectory=/opt/hermes-career-os
+EnvironmentFile=/opt/hermes-career-os/.env
+ExecStart=/usr/bin/python3 main.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

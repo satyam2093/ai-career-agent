@@ -30,16 +30,20 @@ def fetch_jobs() -> List[Dict[str, Any]]:
             response = requests.get(source.get("url", ""), timeout=10)
             response.raise_for_status()
             data = response.json()
-            for job in data[:20]:
+            for job in data:
+                if not isinstance(job, dict) or not job.get("position"):
+                    continue
                 jobs.append(
                     {
                         "title": job.get("position", "Unknown"),
                         "company": job.get("company", "Unknown"),
                         "location": job.get("location", "Remote"),
                         "skills": job.get("tags", []),
-                        "link": job.get("url", ""),
+                        "link": job.get("url") or f"https://remoteok.com/remote-jobs/{job.get('slug', '')}",
                     }
                 )
+                if len(jobs) >= 20:
+                    break
         except Exception as exc:
             logger.exception("Scraper error for %s: %s", source.get("name", "unknown"), exc)
 
