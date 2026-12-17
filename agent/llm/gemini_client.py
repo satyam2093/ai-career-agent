@@ -49,15 +49,17 @@ class GeminiClient:
             clean_text = "\n".join(lines).strip()
             
         try:
-            return json.loads(clean_text)
+            # Some responses contain literal newlines inside JSON strings.
+            return json.loads(clean_text, strict=False)
         except json.JSONDecodeError:
             # Regex fallback to find JSON array or object
             import re
             match = re.search(r'(\[.*\]|\{.*\})', clean_text, re.DOTALL)
             if match:
                 try:
-                    return json.loads(match.group(1))
+                    return json.loads(match.group(1), strict=False)
                 except json.JSONDecodeError:
                     pass
-            logger.exception("Invalid JSON returned from Gemini: %s", text)
+            # Model output may contain resume details; do not put it in logs.
+            logger.warning("Gemini returned invalid JSON")
             return None

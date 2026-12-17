@@ -16,6 +16,15 @@ from jobs.scout_scraper import ScoutScraper
 client = TestClient(website.app)
 USER = {'id': 'test-user', 'email': 'test@example.com', 'email_confirmed_at': '2026-01-01'}
 
+def test_gemini_json_accepts_literal_newlines_and_does_not_log_private_output(caplog):
+    from agent.llm.gemini_client import GeminiClient
+    llm = GeminiClient()
+    with patch.object(llm, 'ask', return_value='{"summary":"first line\nsecond line","skills":[],"roles":[]}'):
+        assert llm.ask_json('test')['summary'] == 'first line\nsecond line'
+    with patch.object(llm, 'ask', return_value='invalid private-resume-detail'):
+        assert llm.ask_json('test') is None
+    assert 'private-resume-detail' not in caplog.text
+
 @pytest.fixture(scope='session', autouse=True)
 def close_test_database():
     yield
