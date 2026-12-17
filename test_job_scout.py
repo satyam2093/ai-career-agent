@@ -25,6 +25,28 @@ def test_gemini_json_accepts_literal_newlines_and_does_not_log_private_output(ca
         assert llm.ask_json('test') is None
     assert 'private-resume-detail' not in caplog.text
 
+def test_tailoring_reorders_original_sections_without_accepting_invented_claims():
+    original = ('Candidate Name\nContact details\n\nEducation\nBCA graduate\n\n'
+                'Experience\nIntern: Learnt HTML, CSS, JavaScript, React and MongoDB.\n\n'
+                'Projects\nPython data science project\n\nSkills & Interests\nPython (Advanced), SQL (Advanced)')
+    payload = website.Tailor(text=original, title='Data Science Intern', company='Example',
+                             description='Python data science internship for a graduate candidate.')
+    class LLM:
+        model = True
+        def __init__(self, order): self.order = order
+        def ask_json(self, prompt):
+            return {'section_order': self.order, 'resume': 'Strong expertise; applied React at work',
+                    'changes': ['Invented change'], 'gaps': ['Review experience requirements.']}
+    with patch.object(website, 'GeminiClient', return_value=LLM([2, 0, 1, 3])):
+        result = website.tailor(payload, user=USER)
+    assert result['resume'].index('Projects') < result['resume'].index('Education')
+    assert 'Learnt HTML, CSS, JavaScript, React and MongoDB.' in result['resume']
+    assert 'Strong expertise' not in result['resume'] and 'applied React' not in result['resume']
+    assert result['resume'].count('Python (Advanced), SQL (Advanced)') == 1
+    assert result['gaps'] == ['Review experience requirements.']
+    with patch.object(website, 'GeminiClient', return_value=LLM([2, 2, 1, 3])):
+        assert website.tailor(payload, user=USER)['resume'] == original
+
 @pytest.fixture(scope='session', autouse=True)
 def close_test_database():
     yield
