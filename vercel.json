@@ -1,0 +1,19 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "node build-netlify.cjs",
+  "outputDirectory": "frontend",
+  "schedules": {
+    "daily-job-alerts": {
+      "schedule": "0 9 * * *",
+      "timezone": "Asia/Kolkata",
+      "function": "api/daily-alerts"
+    }
+  },
+  "functions": {
+    "api/daily-alerts.js": {
+      "maxDuration": 60,
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    }
+  }
+}

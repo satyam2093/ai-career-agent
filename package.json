@@ -1,0 +1,8 @@
+{
+  "name": "job-scout-frontend",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@vercel/schedules": "0.1.0"
+  }
+}
