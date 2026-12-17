@@ -158,6 +158,23 @@ def test_pdf_keeps_bullets_and_headings_with_their_content():
         assert '• A project with a clear description.' in project_page
 
 
+def test_ats_review_is_explainable_and_preserves_resume_facts():
+    website.app.dependency_overrides[accounts.current_user] = lambda: USER
+    resume = ('Candidate Name\ncandidate@example.com\n+91 9876543210\n\nEducation\nBCA\n\n'
+              'Projects\n•\nBuilt a Python application.\n\nSkills\nPython, SQL')
+    response = client.post('/api/resume/ats', json={'text': resume, 'description': 'Python, SQL and Java experience'})
+    assert response.status_code == 200
+    data = response.json()
+    assert data['score'] == sum(c['points'] for c in data['checks'] if c['passed'])
+    assert 'python' in data['matched_terms'] and 'java' in data['missing_terms']
+    assert '• Built a Python application.' in data['formatted_resume']
+    assert 'Java' not in data['formatted_resume']
+    assert 'Built a Python application.' in data['formatted_resume']
+    website.app.dependency_overrides.clear()
+    with patch.object(accounts, 'url', 'https://example.com'), patch.object(accounts, 'key', 'test'):
+        assert client.post('/api/resume/ats', json={'text': resume}).status_code == 401
+
+
 def test_website_alerts_are_private_deduplicated_and_honour_opt_out():
     accounts.save_profile(accounts.ProfileInput(resume='Python and SQL experience building data pipelines.', role='Data Analyst', alerts_enabled=True), USER)
     job = {'title': 'Data Analyst', 'company': 'Example', 'location': 'India', 'source': 'Example', 'description': 'A job description', 'link': 'https://example.com/1', 'shared_terms': ['python']}

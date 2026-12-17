@@ -21,6 +21,7 @@ from agent.llm.gemini_client import GeminiClient
 from jobs.scout_scraper import ScoutScraper, internship_card_fields
 from backend.accounts import Credentials, Profile, ProfileInput, Session, WebsiteAlert, auth_request, current_user, read_profile, save_profile
 from backend.matching import match, clean, contains, india_eligible, india_location, internship_tier, SKILLS
+from backend.ats import review_resume
 from jobs.company_boards import fetch_company_jobs
 from urllib.parse import urlencode
 
@@ -39,6 +40,9 @@ class Tailor(Resume):
     title: str = Field(min_length=1, max_length=200)
     company: str = Field(default="", max_length=200)
     description: str = Field(min_length=20, max_length=20000)
+
+class ATSReview(Resume):
+    description: str = Field(default='', max_length=20000)
 
 _alert_lock = threading.Lock()
 
@@ -184,6 +188,10 @@ def analyze(payload: Resume, user=Depends(current_user)):
     if not isinstance(result, dict):
         raise HTTPException(502, "Resume analysis is temporarily unavailable. Please try again.")
     return result
+
+@app.post('/api/resume/ats')
+def ats_review(payload: ATSReview, user=Depends(current_user)):
+    return review_resume(payload.text, payload.description)
 
 @app.post('/api/resume/pdf')
 def resume_pdf(payload: Resume, user=Depends(current_user)):
