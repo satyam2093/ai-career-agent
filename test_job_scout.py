@@ -101,7 +101,7 @@ def test_match_filters_unrelated_roles_and_geographic_restrictions():
     job = {'title': 'Python Developer Intern', 'description': 'Python and SQL', 'location': 'Remote (Worldwide)'}
     assert match(job, resume, 'Intern', 'India')[1] == ['python', 'sql']
     assert match({**job, 'title': 'Sales Intern', 'description': 'Sales and marketing'}, resume, 'Intern', 'India') is None
-    assert match(job, resume, 'Intern', 'India')[0] > match({**job, 'title': 'Senior Python Developer'}, resume, 'Intern', 'India')[0]
+    assert match({**job, 'title': 'Senior Python Developer'}, resume, 'Intern', 'India') is None
     assert match({**job, 'location': 'Remote (USA)'}, resume, 'Intern', 'India') is None
     assert match(job, resume, 'Data Analyst', 'India') is not None
 
@@ -123,6 +123,14 @@ def test_india_location_requires_evidence(location, description, expected):
 def test_company_name_is_not_counted_as_a_resume_skill():
     job = {'title': 'Finance & Accounting Internship', 'company': 'Optimus Analytics', 'description': 'Finance internship at Optimus Analytics', 'location': 'Kolkata, India'}
     assert match(job, 'Python, analytics and SQL experience in software development', 'Intern', 'India') is None
+
+
+def test_broad_intern_search_does_not_include_unrelated_or_senior_jobs():
+    resume = 'Python, SQL, Excel and software engineering experience'
+    job = {'company': 'Example', 'location': 'Bengaluru, India', 'description': 'Requires Excel and engineering'}
+    assert match({**job, 'title': 'Finance Executive'}, resume, 'Intern', 'India') is None
+    assert match({**job, 'title': 'Senior Engineer', 'description': 'Python SQL'}, resume, 'Intern', 'India') is None
+    assert match({**job, 'title': 'IoT Intern', 'description': 'Uses Python'}, resume, 'Intern', 'India') is not None
 
 
 def test_internship_tier_remains_ahead_of_senior_roles():

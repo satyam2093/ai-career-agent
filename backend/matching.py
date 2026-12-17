@@ -54,6 +54,15 @@ def match(job, resume, role, location):
     role_hits = role_words.intersection(title_words)
     if not role_hits and not terms:
         return None
+    if wants_intern:
+        if re.search(r'\b(senior|lead|principal|director|staff|manager|head)\b', title):
+            return None
+        if not role_words and re.search(r'\b(finance|accounting|sales|marketing|recruitment|banking)\b', title):
+            return None
+        # Generic terms alone often occur in company boilerplate, not job duties.
+        substantive = set(terms) - {'engineering', 'developer', 'software', 'analytics', 'excel', 'html', 'css'}
+        if not role_hits and not substantive:
+            return None
     loc = clean(job['location'])
     if location.strip().lower() == 'india' and not india_eligible(job):
         return None
