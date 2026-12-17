@@ -144,6 +144,20 @@ def test_pdf_download_uses_edited_text_and_handles_multiple_pages():
         assert client.post('/api/resume/pdf', json={'text': text}).status_code == 401
 
 
+def test_pdf_keeps_bullets_and_headings_with_their_content():
+    import fitz
+    website.app.dependency_overrides[accounts.current_user] = lambda: USER
+    # Place a section near a page boundary and include an extracted standalone bullet.
+    text = 'Candidate Name\n' + ('A complete resume line.\n' * 50) + '\nProjects\n•\nA project with a clear description.\n'
+    response = client.post('/api/resume/pdf', json={'text': text})
+    assert response.status_code == 200
+    with fitz.open(stream=response.content, filetype='pdf') as document:
+        pages = [page.get_text() for page in document]
+        project_page = next(page for page in pages if 'Projects' in page).replace('\u00a0', ' ')
+        assert 'A project with a clear description.' in project_page
+        assert '• A project with a clear description.' in project_page
+
+
 def test_website_alerts_are_private_deduplicated_and_honour_opt_out():
     accounts.save_profile(accounts.ProfileInput(resume='Python and SQL experience building data pipelines.', role='Data Analyst', alerts_enabled=True), USER)
     job = {'title': 'Data Analyst', 'company': 'Example', 'location': 'India', 'source': 'Example', 'description': 'A job description', 'link': 'https://example.com/1', 'shared_terms': ['python']}

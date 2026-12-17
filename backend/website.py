@@ -194,42 +194,94 @@ def resume_pdf(payload: Resume, user=Depends(current_user)):
     if font_path is None:
         raise HTTPException(503, 'PDF download is temporarily unavailable.')
     font = fitz.Font(fontfile=str(font_path))
+    bold = fitz.Font('hebo')
     document = fitz.open()
     try:
         page = document.new_page(width=595, height=842)
         writer = fitz.TextWriter(page.rect)
-        y, left, line_height, size, max_width = 54, 48, 15, 10, 499
-        def emit(line):
-            nonlocal page, writer, y
-            if y > 790:
-                writer.write_text(page)
-                page = document.new_page(width=595, height=842)
-                writer = fitz.TextWriter(page.rect)
-                y = 54
-            if line:
-                writer.append((left, y), line, font=font, fontsize=size)
-            y += line_height
-        for raw in payload.text.splitlines():
-            words = raw.split()
-            if not words:
-                emit('')
+        y, left, line_height, size, max_width = 54, 48, 14, 10, 499
+        headings = {'education', 'experience', 'work experience', 'projects', 'skills',
+                    'skills & interests', 'skills and interests', 'technical skills',
+                    'certifications', 'awards', 'summary', 'profile', 'achievements'}
+        # PDF extraction often places a bullet on a line of its own.
+        lines = payload.text.splitlines()
+        blocks = []
+        i = 0
+        while i < len(lines):
+            line = ' '.join(lines[i].split())
+            i += 1
+            if not line:
+                if blocks and blocks[-1][0] != 'space':
+                    blocks.append(('space', ''))
                 continue
-            current = ''
-            for word in words:
+            if line in {'•', '◦', '▪', '‣', '-', '*'} and i < len(lines):
+                while i < len(lines) and not lines[i].strip():
+                    i += 1
+                if i < len(lines):
+                    line += ' ' + ' '.join(lines[i].split())
+                    i += 1
+            if re.match(r'^[•◦▪‣*]\s+', line):
+                while i < len(lines):
+                    continuation = ' '.join(lines[i].split())
+                    if not continuation or re.match(r'^[•◦▪‣*]\s*', continuation) or continuation.rstrip(':').casefold() in headings:
+                        break
+                    line += ' ' + continuation
+                    i += 1
+            kind = 'heading' if line.rstrip(':').casefold() in headings else 'bullet' if re.match(r'^[•◦▪‣*]\s+', line) else 'text'
+            blocks.append((kind, line))
+
+        def new_page():
+            nonlocal page, writer, y
+            writer.write_text(page)
+            page = document.new_page(width=595, height=842)
+            writer = fitz.TextWriter(page.rect)
+            y = 54
+
+        def wrap(text, face, font_size, width):
+            wrapped, current = [], ''
+            for word in text.split():
                 candidate = (current + ' ' + word).strip()
-                if current and font.text_length(candidate, fontsize=size) > max_width:
-                    emit(current)
+                if current and face.text_length(candidate, fontsize=font_size) > width:
+                    wrapped.append(current)
                     current = ''
-                # Split exceptionally long words so they remain on the page.
-                while word and font.text_length(word, fontsize=size) > max_width:
+                while word and face.text_length(word, fontsize=font_size) > width:
                     end = 1
-                    while end < len(word) and font.text_length(word[:end + 1], fontsize=size) <= max_width:
+                    while end < len(word) and face.text_length(word[:end + 1], fontsize=font_size) <= width:
                         end += 1
-                    emit(word[:end])
+                    wrapped.append(word[:end])
                     word = word[end:]
                 current = (current + ' ' + word).strip()
             if current:
-                emit(current)
+                wrapped.append(current)
+            return wrapped
+
+        first = True
+        for index, (kind, text) in enumerate(blocks):
+            if kind == 'space':
+                if y > 54:
+                    y += 5
+                continue
+            face = bold if kind == 'heading' else font
+            font_size = 15 if first else 10.5 if kind == 'heading' else size
+            indent = 12 if kind == 'bullet' else 0
+            # Keep the marker and the first line together; indent continuations.
+            wrapped = wrap(text, face, font_size, max_width - indent)
+            before = 5 if kind == 'heading' else 0
+            needed = before + line_height * len(wrapped)
+            if kind == 'heading':
+                needed += line_height * 2
+            if y + min(needed, 700) > 790 and y > 54:
+                new_page()
+            y += before
+            for line_index, line in enumerate(wrapped):
+                if y > 790:
+                    new_page()
+                x = left + (indent if kind == 'bullet' and line_index else 0)
+                writer.append((x, y), line, font=face, fontsize=font_size)
+                y += line_height
+            if first:
+                y += 4
+                first = False
         writer.write_text(page)
         content = document.tobytes(garbage=4, deflate=True)
     finally:
