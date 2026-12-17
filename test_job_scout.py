@@ -10,6 +10,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import accounts, daily_alerts, website
+from backend.matching import match
+from jobs.scout_scraper import ScoutScraper
 
 client = TestClient(website.app)
 USER = {'id': 'test-user', 'email': 'test@example.com', 'email_confirmed_at': '2026-01-01'}
@@ -92,3 +94,28 @@ def test_failed_sources_are_retried():
         daily_alerts.run()
         daily_alerts.run()
         assert search.call_count == 2
+
+
+def test_match_filters_unrelated_roles_and_geographic_restrictions():
+    resume = 'Python SQL machine learning and React experience'
+    job = {'title': 'Python Developer Intern', 'description': 'Python and SQL', 'location': 'Remote (Worldwide)'}
+    assert match(job, resume, 'Intern', 'India')[1] == ['python', 'sql']
+    assert match({**job, 'title': 'Sales Intern', 'description': 'Sales and marketing'}, resume, 'Intern', 'India') is None
+    assert match({**job, 'title': 'Senior Python Developer'}, resume, 'Intern', 'India') is None
+    assert match({**job, 'location': 'Remote (USA)'}, resume, 'Intern', 'India') is None
+    assert match(job, resume, 'Data Analyst', 'India') is None
+
+
+def test_unstop_rejects_mismatched_or_missing_links():
+    class Response:
+        status_code = 200
+        def json(self):
+            return {'data': {'data': [
+                {'title': 'Full Stack Developer Intern', 'public_url': 'jobs/uiux-designer-example-123'},
+                {'title': 'Python Developer Intern', 'public_url': 'jobs/python-developer-example-456'},
+                {'title': 'Data Analyst Intern', 'public_url': ''},
+            ]}}
+    with patch('jobs.scout_scraper.requests.get', return_value=Response()):
+        jobs, status = ScoutScraper()._scrape_unstop('intern', 'India')
+    assert status == 'OK'
+    assert [job['link'] for job in jobs] == ['https://unstop.com/jobs/python-developer-example-456']

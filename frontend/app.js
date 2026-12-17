@@ -55,6 +55,11 @@ $('analyze').onclick = () => run($('analyze'), $('analysis'), async () => {
 $('search').onclick = () => run($('search'), $('status'), async () => {
   const data = await api('/api/jobs/search', {text:$('resume').value, role:$('role').value, location:$('location').value}); jobs = data.jobs;
   $('status').textContent = 'Source status: ' + Object.entries(data.sources).map(([name, status]) => name + ': ' + status).join(' · ');
+  Object.entries(data.search_links || {}).forEach(([name, url]) => {
+    if (data.sources[name] === 'Unavailable; search directly') {
+      const link = el('a', ' Search ' + name + ' ↗'); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; $('status').append(link);
+    }
+  });
   $('count').textContent = jobs.length + ' OPPORTUNITIES FOUND'; renderJobs();
 });
 function el(tag, text, cls) { const node = document.createElement(tag); node.textContent = text; if (cls) node.className = cls; return node; }

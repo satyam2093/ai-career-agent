@@ -398,7 +398,16 @@ class ScoutScraper:
                     org = item.get("organisation", {})
                     company = org.get("name") if isinstance(org, dict) else "Unknown Company"
                     pub_url = item.get("public_url", "")
-                    link = f"https://unstop.com/{pub_url}" if pub_url else "https://unstop.com/jobs"
+                    if not isinstance(pub_url, str) or not pub_url.startswith(('jobs/', 'internships/')):
+                        continue
+                    # The API occasionally pairs a new title with an old, unrelated slug.
+                    slug = pub_url.rsplit('/', 1)[-1].lower()
+                    ignored = {'intern', 'internship', 'job', 'jobs', 'the', 'and', 'for', 'executive', 'associate'}
+                    title_words = set(re.findall(r'[a-z0-9]+', title.lower())) - ignored
+                    slug_words = set(re.findall(r'[a-z0-9]+', slug)) - ignored
+                    if title_words and not title_words.intersection(slug_words):
+                        continue
+                    link = f"https://unstop.com/{pub_url}"
                     
                     region = item.get("region") or "India"
                     if region == "online":

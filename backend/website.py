@@ -16,6 +16,8 @@ from pydantic import BaseModel, Field
 from agent.llm.gemini_client import GeminiClient
 from jobs.scout_scraper import ScoutScraper
 from backend.accounts import Credentials, ProfileInput, Session, WebsiteAlert, auth_request, current_user, read_profile, save_profile
+from backend.matching import match
+from urllib.parse import urlencode
 
 app = FastAPI(title="Job Scout API")
 origins = [origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000").split(",") if origin.strip()]
@@ -133,14 +135,21 @@ def search(payload: Search, user=Depends(current_user)):
                     continue
                 seen.add(link)
                 jobs.append({k: str(job.get(k) or '')[:20000] for k in ('title', 'company', 'location', 'description', 'link', 'source')})
-    # Score only observable resume terms; this is a heuristic, not an AI assessment.
-    import re
-    words = set(re.findall(r'[a-z][a-z0-9+#.]{2,}', payload.text.lower()))
+    ranked = []
     for job in jobs:
-        content = set(re.findall(r'[a-z][a-z0-9+#.]{2,}', (job['title'] + ' ' + job['description']).lower()))
-        job['shared_terms'] = sorted((words & content) - {'the', 'and', 'with', 'for', 'you', 'your', 'are', 'our', 'that', 'will', 'have', 'experience', 'work', 'from', 'this', 'team', 'job', 'role', 'using', 'skills', 'years'})[:8]
-    jobs.sort(key=lambda j: len(j['shared_terms']), reverse=True)
-    return {"jobs": jobs[:50], "sources": statuses}
+        result = match(job, payload.text, payload.role, payload.location)
+        if result is not None:
+            score, job['shared_terms'] = result
+            ranked.append((score, job))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    search_links = {
+        'LinkedIn': 'https://www.linkedin.com/jobs/search/?' + urlencode({'keywords': payload.role, 'location': payload.location}),
+        'Indeed': 'https://in.indeed.com/jobs?' + urlencode({'q': payload.role, 'l': payload.location}),
+    }
+    for name in search_links:
+        if statuses.get(name, '').startswith(('HTTP 403', 'HTTP 429')):
+            statuses[name] = 'Unavailable; search directly'
+    return {"jobs": [job for _, job in ranked[:50]], "sources": statuses, 'search_links': search_links}
 
 @app.post('/api/resume/tailor')
 def tailor(payload: Tailor, user=Depends(current_user)):
