@@ -86,7 +86,7 @@ function tailor(index, button) {
     const description = job.description && job.description.length >= 20 ? job.description : prompt('This listing did not include a full description. Open the job link and paste its description here:'); if (!description || description.length < 20) throw Error('A job description of at least 20 characters is needed.');
     const data = await api('/api/resume/tailor', {text:$('resume').value, title:job.title, company:job.company, description});
     $('tailored').value = data.resume; $('selected-job').textContent = job.title + (job.company ? ' · ' + job.company : '');
-    $('tailor-info').textContent = [data.changes?.length ? 'Changes: ' + data.changes.join('; ') : '', data.gaps?.length ? 'Requirements to review: ' + data.gaps.join('; ') : ''].filter(Boolean).join('\n');
+    $('tailor-info').textContent = [data.changes?.length ? 'Changes: ' + data.changes.join('; ') : '', data.highlights?.skills?.length ? 'Relevant skills from your resume: ' + data.highlights.skills.join(', ') : '', data.highlights?.projects?.length ? 'Relevant projects from your resume:\n' + data.highlights.projects.join('\n') : '', data.gaps?.length ? 'Requirements to review: ' + data.gaps.join('; ') : ''].filter(Boolean).join('\n');
     $('tailor-section').hidden = false; $('tailor-section').scrollIntoView({behavior:'smooth'});
   }, 'Tailoring resume…');
 }

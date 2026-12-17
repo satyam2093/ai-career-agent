@@ -283,6 +283,37 @@ def search(payload: Search, user=Depends(current_user)):
             statuses[name] = 'Unavailable; search directly'
     return {"jobs": jobs, "sources": statuses, 'search_links': search_links, 'ranking_method': ranking_method, 'ranking_reason': ranking_reason}
 
+def _resume_highlights(sections, title, description):
+    """Select exact source excerpts; never construct new resume claims."""
+    job_text = clean(title + ' ' + description)
+    skills, projects = [], []
+    for section in sections:
+        lines = section.splitlines()
+        if not lines:
+            continue
+        heading = lines[0].strip().rstrip(':').lower()
+        body = '\n'.join(lines[1:])
+        if re.fullmatch(r'(?:technical\s+)?skills(?:\s*(?:&|and)\s*interests)?', heading):
+            match_skills = re.search(r'(?ims)^\s*(?:technical|technical skills)\s*:\s*(.*?)(?=^\s*(?:languages?|interests|soft skills|other)\s*:|\Z)', body)
+            skills_text = match_skills.group(1) if match_skills else body if heading in {'skills', 'technical skills'} else ''
+            for part in re.split(r',\s*(?![^()]*\))', skills_text):
+                excerpt = part.strip()
+                skill_name = re.sub(r'\s*\([^()]*\)\s*$', '', excerpt).strip()
+                if (excerpt and '\n' not in skill_name and 2 < len(skill_name) <= 60
+                        and re.fullmatch(r'[\w+.#/ -]+', skill_name)
+                        and contains(job_text, clean(skill_name)) and excerpt not in skills):
+                    skills.append(excerpt)
+        elif heading == 'projects':
+            for line in lines[1:]:
+                excerpt = line.strip()
+                if not excerpt or not re.search(r'\s[—–]\s', excerpt):
+                    continue
+                score = sum(contains(job_text, skill) and contains(clean(excerpt), skill) for skill in SKILLS)
+                if score:
+                    projects.append((score, excerpt))
+    projects.sort(key=lambda item: item[0], reverse=True)
+    return {'skills': skills[:12], 'projects': [excerpt for _, excerpt in projects[:5]]}
+
 @app.post('/api/resume/tailor')
 def tailor(payload: Tailor, user=Depends(current_user)):
     llm = GeminiClient()
@@ -324,7 +355,8 @@ def tailor(payload: Tailor, user=Depends(current_user)):
         changes = ['Reordered existing sections for this job; kept the original wording.']
     gaps = result.get('gaps')
     gaps = [item[:500] for item in gaps[:10] if isinstance(item, str) and item.strip()] if isinstance(gaps, list) else []
-    return {'resume': resume, 'changes': changes, 'gaps': gaps}
+    return {'resume': resume, 'changes': changes, 'gaps': gaps,
+            'highlights': _resume_highlights(source_sections, payload.title, payload.description)}
 
 app.mount('/', StaticFiles(directory=str(Path(__file__).resolve().parent.parent / 'frontend'), html=True), name='frontend')
 

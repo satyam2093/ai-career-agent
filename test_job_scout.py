@@ -47,6 +47,26 @@ def test_tailoring_reorders_original_sections_without_accepting_invented_claims(
     with patch.object(website, 'GeminiClient', return_value=LLM([2, 2, 1, 3])):
         assert website.tailor(payload, user=USER)['resume'] == original
 
+def test_tailoring_highlights_only_matching_original_skills_and_projects():
+    original = ('Candidate\n\nProjects\n'
+                'Road Health — Python, Computer Vision\n'
+                'Sales Analysis — SQL, Excel\n'
+                'Private project — Java\n\n'
+                'Skills & Interests\nTechnical: Python (Advanced), SQL (Intermediate), Java (Beginner)\n'
+                'Interests: Cooking\n')
+    payload = website.Tailor(text=original, title='Python Data Intern', company='Example',
+                             description='Use Python, SQL and computer vision for data projects.')
+    class LLM:
+        model = True
+        def ask_json(self, prompt):
+            return {'section_order': [1, 0], 'gaps': [], 'highlights': ['Invented expertise']}
+    with patch.object(website, 'GeminiClient', return_value=LLM()):
+        result = website.tailor(payload, user=USER)
+    assert result['highlights']['skills'] == ['Python (Advanced)', 'SQL (Intermediate)']
+    assert result['highlights']['projects'] == ['Road Health — Python, Computer Vision', 'Sales Analysis — SQL, Excel']
+    assert all(excerpt in original for values in result['highlights'].values() for excerpt in values)
+    assert 'Invented expertise' not in str(result)
+
 @pytest.fixture(scope='session', autouse=True)
 def close_test_database():
     yield
