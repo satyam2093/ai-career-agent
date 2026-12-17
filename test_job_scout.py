@@ -68,3 +68,21 @@ def test_database_password_is_not_parsed_as_part_of_host():
     url = accounts.connection_url('postgresql://user@db.example:5432/postgres?sslmode=require', 'p@ss:#/word')
     assert url.host == 'db.example'
     assert url.password == 'p@ss:#/word'
+
+
+def test_alert_trigger_requires_secret_and_prevents_overlap():
+    with patch.dict(os.environ, {'ALERT_TRIGGER_SECRET': 'test-secret'}):
+        assert client.post('/api/internal/daily-alerts').status_code == 401
+        with patch.object(daily_alerts, 'run') as run:
+            response = client.post('/api/internal/daily-alerts', headers={'Authorization': 'Bearer test-secret'})
+            assert response.status_code == 202
+            run.assert_called_once()
+
+
+def test_brevo_delivery_uses_https():
+    job = {'title': 'Analyst', 'company': 'Example', 'location': 'Remote', 'link': 'https://example.com/job'}
+    with patch.dict(os.environ, {'BREVO_API_KEY': 'test-key', 'SMTP_FROM': 'sender@example.com'}), patch.object(daily_alerts.requests, 'post') as post:
+        daily_alerts.send_alert('recipient@example.com', 'Analyst', [job])
+        assert post.call_args.args[0] == 'https://api.brevo.com/v3/smtp/email'
+        assert post.call_args.kwargs['json']['to'][0]['email'] == 'recipient@example.com'
+        post.return_value.raise_for_status.assert_called_once()

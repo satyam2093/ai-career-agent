@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import os
+import hmac
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import fitz
-from fastapi import FastAPI, HTTPException, Request, Depends
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -30,6 +32,24 @@ class Tailor(Resume):
     company: str = Field(default="", max_length=200)
     description: str = Field(min_length=20, max_length=20000)
 
+_alert_lock = threading.Lock()
+
+def _run_alerts():
+    try:
+        from backend.daily_alerts import run
+        run()
+    finally:
+        _alert_lock.release()
+
+@app.post('/api/internal/daily-alerts', status_code=202)
+def trigger_alerts(background_tasks: BackgroundTasks, authorization: str = Header(default='')):
+    secret = os.getenv('ALERT_TRIGGER_SECRET', '')
+    if not secret or not hmac.compare_digest(authorization, 'Bearer ' + secret):
+        raise HTTPException(401, 'Unauthorized')
+    if not _alert_lock.acquire(blocking=False):
+        return {'status': 'already running'}
+    background_tasks.add_task(_run_alerts)
+    return {'status': 'started'}
 @app.post('/api/account/signup')
 def signup(payload: Credentials):
     auth_request('signup', payload.model_dump())
@@ -128,4 +148,5 @@ def tailor(payload: Tailor, user=Depends(current_user)):
     return result
 
 app.mount('/', StaticFiles(directory=str(Path(__file__).resolve().parent.parent / 'frontend'), html=True), name='frontend')
+
 
