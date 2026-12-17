@@ -23,9 +23,13 @@ def india_location(job):
     loc = clean(job.get('location', ''))
     title = clean(job.get('title', ''))
     description = clean(job.get('description', ''))
-    restriction = r'\b(?:must|only|eligible|based|located|residing|resident|hiring|office|locations?)\b.{0,55}\b' + FOREIGN_PLACES + r'\b'
-    if re.search(restriction, description) and not INDIA_PLACES.search(loc):
+    if re.search(r'\b(?:not eligible|not available|excluding|except|outside)\b.{0,35}\b(?:india|indian)\b|\b(?:india|indian applicants?)\b.{0,35}\b(?:not eligible|excluded|not available)\b', description):
         return 'outside'
+    restriction = r'\b(?:must|only|eligible|based|located|residing|resident|hiring|office|locations?)\b.{0,55}\b' + FOREIGN_PLACES + r'\b'
+    if re.search(restriction, description):
+        return 'outside'
+    if re.search(r'\b(?:only|must|eligible|applicants?|candidates?|residing|based|located|hiring)\b.{0,65}\b(?:india|indian)\b', description) or re.search(r'\b(?:india|indian)\b.{0,45}\b(?:only|eligible|applicants?|candidates?|residents?)\b', description):
+        return 'confirmed'
     if INDIA_PLACES.search(loc):
         return 'confirmed'
     if re.search(r'\b' + FOREIGN_PLACES + r'\b', loc + ' ' + title):
@@ -45,6 +49,15 @@ def internship_tier(job, role):
     senior = bool(re.search(r'\b(senior|lead|principal|director|staff|manager|head)\b', title))
     return 0 if senior else 2 if early else 1
 
+def is_internship(job):
+    """Require evidence of an internship, not merely an entry-level job."""
+    from urllib.parse import urlparse
+    title = clean(job.get('title', ''))
+    link = urlparse(job.get('link', ''))
+    return bool(re.search(r'\bintern(?:ship)?s?\b', title)) or (
+        link.hostname in {'internshala.com', 'www.internshala.com'}
+        and link.path.startswith('/internship/detail/'))
+
 def match(job, resume, role, location):
     title = clean(job['title'])
     description = clean(job['description'])
@@ -61,6 +74,8 @@ def match(job, resume, role, location):
     if not role_hits and not terms:
         return None
     if wants_intern:
+        if not is_internship(job):
+            return None
         if re.search(r'\b(senior|lead|principal|director|staff|manager|head)\b', title):
             return None
         if not role_words and re.search(r'\b(finance|accounting|sales|marketing|recruitment|banking)\b', title):

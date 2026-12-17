@@ -149,6 +149,28 @@ def test_broad_intern_search_does_not_include_unrelated_or_senior_jobs():
     assert match({**job, 'title': 'Finance Executive'}, resume, 'Intern', 'India') is None
     assert match({**job, 'title': 'Senior Engineer', 'description': 'Python SQL'}, resume, 'Intern', 'India') is None
     assert match({**job, 'title': 'IoT Intern', 'description': 'Uses Python'}, resume, 'Intern', 'India') is not None
+    assert match({**job, 'title': 'Python Graduate Trainee', 'description': 'Python SQL'}, resume, 'Intern', 'India') is None
+    assert match({**job, 'title': 'Internet of Things', 'description': 'Uses Python', 'link': 'https://internshala.com/internship/detail/iot'}, resume, 'Intern', 'India') is not None
+
+
+def test_remote_india_verification_uses_posting_content_and_fails_closed():
+    from backend.matching import india_location
+    job = {'title': 'Python Intern', 'location': 'Work from home', 'description': 'Python',
+           'link': 'https://internshala.com/internship/detail/python-example'}
+    class Response:
+        status_code = 200
+        def iter_content(self, _):
+            yield b'<div class="internship_details">Candidates based in India are eligible.</div><footer>Only applicants in USA</footer>'
+    with patch.object(website.requests, 'get', return_value=Response()) as get:
+        enriched = website._verify_remote_india(job)
+        assert india_location(enriched) == 'confirmed'
+        assert 'USA' not in enriched['description']
+        assert get.call_args.kwargs['allow_redirects'] is False
+        assert website._verify_remote_india({**job, 'link': 'https://internshala.com.evil.example/internship/detail/example'})['description'] == 'Python'
+        assert get.call_count == 1
+    with patch.object(website.requests, 'get', side_effect=website.requests.RequestException):
+        assert india_location(website._verify_remote_india(job)) == 'unverified'
+    assert india_location({**job, 'description': 'Applicants in India are not eligible'}) == 'outside'
 
 
 def test_internship_tier_remains_ahead_of_senior_roles():

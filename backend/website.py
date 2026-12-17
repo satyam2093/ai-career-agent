@@ -4,6 +4,9 @@ import os
 import hmac
 import threading
 import json
+import requests
+from bs4 import BeautifulSoup
+from urllib.parse import urlparse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -37,6 +40,31 @@ class Tailor(Resume):
     description: str = Field(min_length=20, max_length=20000)
 
 _alert_lock = threading.Lock()
+
+def _verify_remote_india(job):
+    """Read eligibility text only from a known posting host; never infer it from the site."""
+    link = urlparse(job.get('link', ''))
+    if link.scheme != 'https' or link.netloc not in {'internshala.com', 'www.internshala.com'} or not link.path.startswith('/internship/detail/'):
+        return job
+    try:
+        response = requests.get(job['link'], timeout=5, allow_redirects=False, stream=True,
+                                headers={'User-Agent': 'Mozilla/5.0 JobScout/1.0'})
+        if response.status_code != 200:
+            return job
+        body = bytearray()
+        for chunk in response.iter_content(16384):
+            body.extend(chunk)
+            if len(body) > 1024 * 1024:
+                return job
+        soup = BeautifulSoup(bytes(body), 'html.parser')
+        # Avoid navigation, unrelated postings and footer text as eligibility evidence.
+        details = soup.select_one('#internship_details, .internship_details, .internship_details_container')
+        if details:
+            text = details.get_text(' ', strip=True)[:16000]
+            return {**job, 'description': (job['description'] + ' ' + text)[:20000]}
+    except requests.RequestException:
+        pass
+    return job
 
 def _run_alerts():
     try:
@@ -149,6 +177,16 @@ def search(payload: Search, user=Depends(current_user)):
                     continue
                 seen.add(link)
                 jobs.append({k: str(job.get(k) or '')[:20000] for k in ('title', 'company', 'location', 'description', 'link', 'source')})
+    # Only fetch a limited number of plausible remote matches, in parallel. A failed
+    # check stays unverified; it is never treated as proof of India eligibility.
+    if payload.location.strip().lower() == 'india':
+        checks = [i for i, job in enumerate(jobs)
+                  if india_location(job) == 'unverified'
+                  and any(word in clean(job['location']) for word in ('remote', 'work from home', 'wfh'))
+                  and match(job, payload.text, payload.role, payload.location) is not None][:30]
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            for i, verified in zip(checks, executor.map(_verify_remote_india, (jobs[i] for i in checks))):
+                jobs[i] = verified
     ranked = []
     for job in jobs:
         result = match(job, payload.text, payload.role, payload.location)
