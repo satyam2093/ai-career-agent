@@ -1,0 +1,69 @@
+// Set this to the separately hosted Job Scout API URL when deploying the static site.
+const API_BASE = window.JOB_SCOUT_API || '';
+const $ = id => document.getElementById(id);
+let jobs = [];
+let token = sessionStorage.getItem('job_scout_token') || '';
+async function loadProfile() {
+  const response = await fetch(API_BASE + '/api/account/profile', {headers:{Authorization:'Bearer ' + token}});
+  if (!response.ok) throw Error('Please sign in again.');
+  const profile = await response.json();
+  $('auth-form').hidden = true; $('signed-in').hidden = false; $('account-email').textContent = 'Signed in as ' + profile.email;
+  $('resume').value = profile.resume; $('role').value = profile.role; $('location').value = profile.location; $('alerts').checked = profile.alerts_enabled;
+}
+$('signup').onclick = () => run($('signup'), $('account-status'), async () => { const data = await api('/api/account/signup', {email:$('email').value, password:$('password').value}); $('account-status').textContent = data.message; });
+$('login').onclick = () => run($('login'), $('account-status'), async () => { const data = await api('/api/account/login', {email:$('email').value, password:$('password').value}); token = data.access_token; sessionStorage.setItem('job_scout_token', token); await loadProfile(); $('password').value = ''; $('account-status').textContent = 'Signed in.'; });
+$('logout').onclick = () => { sessionStorage.removeItem('job_scout_token'); token = ''; $('auth-form').hidden = false; $('signed-in').hidden = true; $('resume').value = ''; $('role').value = ''; $('account-status').textContent = 'Signed out.'; };
+$('save-profile').onclick = () => run($('save-profile'), $('account-status'), async () => { await api('/api/account/profile', {resume:$('resume').value, role:$('role').value, location:$('location').value, alerts_enabled:$('alerts').checked}); $('account-status').textContent = 'Profile and preferences saved.'; });
+if (token) loadProfile().catch(() => { sessionStorage.removeItem('job_scout_token'); token = ''; $('account-status').textContent = 'Your session expired. Please sign in again.'; });
+async function api(path, body, raw = false) {
+  let response;
+  try { response = await fetch(API_BASE + path, {method:'POST', headers:{'Content-Type':raw ? 'application/pdf' : 'application/json', ...(token ? {Authorization:'Bearer ' + token} : {})}, body:raw ? body : JSON.stringify(body)}); }
+  catch (_) { throw Error('Could not reach the Job Scout API. Check the backend connection.'); }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw Error(typeof data.detail === 'string' ? data.detail : 'Please check your input and try again.');
+  return data;
+}
+async function run(button, output, action) {
+  button.disabled = true; const label = button.textContent; button.textContent = 'Working…'; output.textContent = '';
+  try { await action(); } catch (error) { output.textContent = error.message; } finally { button.disabled = false; button.textContent = label; }
+}
+$('pdf').addEventListener('change', async e => {
+  const file = e.target.files[0]; if (!file) return;
+  await run($('analyze'), $('analysis'), async () => { const data = await api('/api/resume/extract', file, true); $('resume').value = data.text; $('analysis').textContent = 'Resume added. You can review and edit the extracted text.'; });
+});
+$('analyze').onclick = () => run($('analyze'), $('analysis'), async () => {
+  const data = await api('/api/resume/analyze', {text:$('resume').value});
+  $('analysis').textContent = [data.summary, data.skills?.length ? 'Skills: ' + data.skills.join(', ') : '', data.roles?.length ? 'Suggested roles: ' + data.roles.join(', ') : ''].filter(Boolean).join('\n');
+  if (!$('role').value && data.roles?.length) $('role').value = data.roles[0];
+});
+$('search').onclick = () => run($('search'), $('status'), async () => {
+  const data = await api('/api/jobs/search', {text:$('resume').value, role:$('role').value, location:$('location').value}); jobs = data.jobs;
+  $('status').textContent = 'Source status: ' + Object.entries(data.sources).map(([name, status]) => name + ': ' + status).join(' · ');
+  $('count').textContent = jobs.length + ' OPPORTUNITIES FOUND'; renderJobs();
+});
+function el(tag, text, cls) { const node = document.createElement(tag); node.textContent = text; if (cls) node.className = cls; return node; }
+function renderJobs() {
+  const container = $('jobs'); container.replaceChildren();
+  if (!jobs.length) { container.className = 'empty'; container.append(el('h3','No jobs found this time.'), el('p','Try another role or location. Some sources may be unavailable.')); return; }
+  container.className = 'job-list';
+  jobs.forEach((job, index) => {
+    const card = el('article', '', 'job'); card.append(el('div',job.source || 'Job source','source'), el('h3',job.title || 'Untitled role'), el('p',[job.company, job.location].filter(Boolean).join(' · ')), el('p',job.shared_terms.length ? 'Shared resume terms: ' + job.shared_terms.join(', ') : 'Review the listing for relevance.'));
+    const link = el('a','View job ↗'); link.href = job.link; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link);
+    const button = el('button','Tailor resume ↗'); button.onclick = () => tailor(index, button); card.append(button); container.append(card);
+  });
+}
+function tailor(index, button) {
+  const job = jobs[index];
+  run(button, $('status'), async () => {
+    const description = job.description && job.description.length >= 20 ? job.description : prompt('This listing did not include a full description. Open the job link and paste its description here:'); if (!description || description.length < 20) throw Error('A job description of at least 20 characters is needed.');
+    const data = await api('/api/resume/tailor', {text:$('resume').value, title:job.title, company:job.company, description});
+    $('tailored').value = data.resume; $('selected-job').textContent = job.title + (job.company ? ' · ' + job.company : '');
+    $('tailor-info').textContent = [data.changes?.length ? 'Changes: ' + data.changes.join('; ') : '', data.gaps?.length ? 'Requirements to review: ' + data.gaps.join('; ') : ''].filter(Boolean).join('\n');
+    $('tailor-section').hidden = false; $('tailor-section').scrollIntoView({behavior:'smooth'});
+  });
+}
+$('download').onclick = () => { const url = URL.createObjectURL(new Blob([$('tailored').value], {type:'text/plain;charset=utf-8'})); const a = document.createElement('a'); a.href=url; a.download='job-scout-resume.txt'; a.click(); URL.revokeObjectURL(url); };
+
+
+
+

@@ -37,8 +37,27 @@ class GeminiClient:
         text = self.ask(prompt)
         if not text:
             return None
+        
+        # Strip markdown code blocks if present
+        clean_text = text.strip()
+        if clean_text.startswith("```"):
+            lines = clean_text.splitlines()
+            if lines[0].startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].startswith("```"):
+                lines = lines[:-1]
+            clean_text = "\n".join(lines).strip()
+            
         try:
-            return json.loads(text)
+            return json.loads(clean_text)
         except json.JSONDecodeError:
+            # Regex fallback to find JSON array or object
+            import re
+            match = re.search(r'(\[.*\]|\{.*\})', clean_text, re.DOTALL)
+            if match:
+                try:
+                    return json.loads(match.group(1))
+                except json.JSONDecodeError:
+                    pass
             logger.exception("Invalid JSON returned from Gemini: %s", text)
             return None

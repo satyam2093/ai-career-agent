@@ -15,3 +15,7 @@ htmlcov/
 .idea/
 .vscode/
 .mypy_cache/
+.job-scout-python/
+job-scout-python.zip
+get-pip-job-scout.py
+.job-scout-deploy/

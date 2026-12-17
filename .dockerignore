@@ -1,0 +1,13 @@
+.git
+.env
+venv
+.job-scout-python
+job-scout-python.zip
+get-pip-job-scout.py
+__pycache__
+*.db
+resume_*.pdf
+.pytest_cache
+data/
+config/scout_config.json
+emails/

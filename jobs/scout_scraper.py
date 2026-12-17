@@ -25,14 +25,26 @@ class ScoutScraper:
         status_msg = "OK"
 
         try:
-            if "naukri" in site_name:
+            if "remoteok" in site_name:
+                jobs, status_msg = self._scrape_remoteok(keyword)
+            elif "remotive" in site_name:
+                jobs, status_msg = self._scrape_remotive(keyword)
+            elif "weworkremotely" in site_name or "wwr" in site_name:
+                jobs, status_msg = self._scrape_weworkremotely(keyword)
+            elif "himalayas" in site_name:
+                jobs, status_msg = self._scrape_himalayas(keyword)
+            elif "linkedin" in site_name:
+                jobs, status_msg = self._scrape_linkedin(keyword, location)
+            elif "naukri" in site_name:
                 jobs, status_msg = self._scrape_naukri(keyword, location)
             elif "internshala" in site_name:
                 jobs, status_msg = self._scrape_internshala(keyword, location)
-            elif "linkedin" in site_name:
-                jobs, status_msg = self._scrape_linkedin(keyword, location)
             elif "unstop" in site_name:
                 jobs, status_msg = self._scrape_unstop(keyword, location)
+            elif "jobicy" in site_name:
+                jobs, status_msg = self._scrape_jobicy(keyword)
+            elif "arbeitnow" in site_name:
+                jobs, status_msg = self._scrape_arbeitnow(keyword)
             elif "wellfound" in site_name:
                 jobs, status_msg = self._scrape_wellfound(keyword, location)
             elif "indeed" in site_name:
@@ -45,7 +57,7 @@ class ScoutScraper:
             logger.exception("Scraper error for %s: %s", site_name, e)
             status_msg = f"Error: {str(e)}"
 
-        # If primary and secondary scraping failed (returned no jobs or blocked), trigger aggregate cross-reference / simulation fallback
+        # If primary scraping returned no jobs or blocked, trigger aggregate fallback
         if not jobs:
             jobs, fallback_msg = self._get_fallback_jobs(site_name, keyword, location)
             if jobs:
@@ -54,6 +66,161 @@ class ScoutScraper:
                 status_msg = f"Blocked/No results: {status_msg}"
 
         return jobs, status_msg
+
+    def _scrape_remoteok(self, keyword: str) -> tuple[List[Dict[str, Any]], str]:
+        """Scrapes RemoteOK public API."""
+        try:
+            r = requests.get("https://remoteok.com/api", headers=self.headers, timeout=10)
+            if r.status_code == 200:
+                data = r.json()
+                jobs = []
+                for item in data[1:101]: # Skip first element since it's legal / info
+                    if not isinstance(item, dict):
+                        continue
+                    pos = item.get("position", "").lower()
+                    tags = " ".join([t.lower() for t in item.get("tags", [])])
+                    title_and_tags = f"{pos} {tags}"
+                    
+                    # Match using full phrase against title & tags (not arbitrary body text)
+                    kw_words = keyword.lower().split()
+                    match = all(word in title_and_tags for word in kw_words)
+                    
+                    if match:
+                        jobs.append({
+                            "title": item.get("position", "Unknown"),
+                            "company": item.get("company", "Unknown"),
+                            "location": "Remote",
+                            "salary": "Not specified",
+                            "link": item.get("url", f"https://remoteok.com/remote-jobs/{item.get('id', '')}"),
+                            "description": item.get("description", ""),
+                            "source": "remoteok"
+                        })
+                return jobs, "OK"
+            else:
+                return [], f"HTTP {r.status_code}"
+        except Exception as e:
+            return [], str(e)
+
+    def _scrape_remotive(self, keyword: str) -> tuple[List[Dict[str, Any]], str]:
+        """Scrapes Remotive public API for remote jobs."""
+        url = f"https://remotive.com/api/remote-jobs?search={urllib.parse.quote(keyword)}"
+        try:
+            r = requests.get(url, headers=self.headers, timeout=10)
+            if r.status_code == 200:
+                data = r.json().get("jobs", [])
+                jobs = []
+                for item in data[:30]:
+                    if not isinstance(item, dict):
+                        continue
+                    title = item.get("title", "Unknown")
+                    company = item.get("company_name", "Unknown")
+                    salary = item.get("salary", "") or "Not specified"
+                    link = item.get("url", "")
+                    loc = item.get("candidate_required_location", "") or "Remote"
+                    desc = item.get("description", "")
+                    
+                    jobs.append({
+                        "title": title,
+                        "company": company,
+                        "location": f"Remote ({loc})" if "remote" not in loc.lower() else loc,
+                        "salary": salary,
+                        "link": link,
+                        "description": desc,
+                        "source": "remotive"
+                    })
+                return jobs, "OK"
+            else:
+                return [], f"HTTP {r.status_code}"
+        except Exception as e:
+            return [], str(e)
+
+    def _scrape_weworkremotely(self, keyword: str) -> tuple[List[Dict[str, Any]], str]:
+        """Scrapes WeWorkRemotely RSS feed."""
+        url = "https://weworkremotely.com/remote-jobs.rss"
+        try:
+            r = requests.get(url, headers=self.headers, timeout=10)
+            if r.status_code == 200:
+                import warnings
+                from bs4 import XMLParsedAsHTMLWarning
+                with warnings.catch_warnings():
+                    warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
+                    soup = BeautifulSoup(r.text, 'html.parser')
+                items = soup.find_all('item')
+                jobs = []
+                kw_words = keyword.lower().split()
+                
+                for item in items[:50]:
+                    title_elem = item.find('title')
+                    link_elem = item.find('link') or item.find('guid')
+                    desc_elem = item.find('description')
+                    
+                    if not title_elem:
+                        continue
+                    
+                    raw_title = title_elem.get_text().strip()
+                    company = "Unknown"
+                    title = raw_title
+                    if ":" in raw_title:
+                        parts = raw_title.split(":", 1)
+                        company = parts[0].strip()
+                        title = parts[1].strip()
+                        
+                    link = link_elem.get_text().strip() if link_elem else ""
+                    desc = desc_elem.get_text().strip() if desc_elem else ""
+                    
+                    searchable = f"{title} {desc}".lower()
+                    if all(word in searchable for word in kw_words):
+                        jobs.append({
+                            "title": title,
+                            "company": company,
+                            "location": "Remote",
+                            "salary": "Not specified",
+                            "link": link,
+                            "description": desc,
+                            "source": "weworkremotely"
+                        })
+                return jobs, "OK"
+            else:
+                return [], f"HTTP {r.status_code}"
+        except Exception as e:
+            return [], str(e)
+
+    def _scrape_himalayas(self, keyword: str) -> tuple[List[Dict[str, Any]], str]:
+        """Scrapes Himalayas public API for remote jobs."""
+        url = f"https://himalayas.app/jobs/api?q={urllib.parse.quote(keyword)}&limit=30"
+        try:
+            r = requests.get(url, headers=self.headers, timeout=10)
+            if r.status_code == 200:
+                data = r.json().get("jobs", [])
+                jobs = []
+                for item in data[:30]:
+                    if not isinstance(item, dict):
+                        continue
+                    title = item.get("title", "Unknown")
+                    company = item.get("companyName", "Unknown")
+                    link = item.get("applicationLink") or f"https://himalayas.app/jobs/{item.get('slug', '')}"
+                    if not link.startswith("http"):
+                        link = f"https://himalayas.app{link}"
+                    loc = item.get("locationRestriction") or "Remote"
+                    salary = "Not specified"
+                    if item.get("minSalary") and item.get("maxSalary"):
+                        salary = f"${item.get('minSalary'):,} - ${item.get('maxSalary'):,} {item.get('currency', 'USD')}"
+                    desc = item.get("excerpt", "") or item.get("description", "")
+                    
+                    jobs.append({
+                        "title": title,
+                        "company": company,
+                        "location": f"Remote ({loc})" if "remote" not in loc.lower() else loc,
+                        "salary": salary,
+                        "link": link,
+                        "description": desc,
+                        "source": "himalayas"
+                    })
+                return jobs, "OK"
+            else:
+                return [], f"HTTP {r.status_code}"
+        except Exception as e:
+            return [], str(e)
 
     def _scrape_naukri(self, keyword: str, location: str) -> tuple[List[Dict[str, Any]], str]:
         """Scrapes Naukri using the internal API endpoint."""
@@ -105,62 +272,80 @@ class ScoutScraper:
             return [], str(e)
 
     def _scrape_internshala(self, keyword: str, location: str) -> tuple[List[Dict[str, Any]], str]:
-        """Scrapes Internshala SSR HTML listing pages."""
-        # Convert keyword to internshala format slug
+        """Scrapes Internshala for both internships and fresher jobs."""
         slug = keyword.lower().replace(" ", "-")
-        url = f"https://internshala.com/internships/keywords-{slug}"
-        if location.lower() == "remote" or location.lower() == "work from home":
-            url = f"https://internshala.com/internships/work-from-home-{slug}-internships"
+        urls = [
+            f"https://internshala.com/jobs/keywords-{slug}",
+            f"https://internshala.com/internships/keywords-{slug}"
+        ]
+        if location.lower() in ["remote", "work from home"]:
+            urls.append(f"https://internshala.com/internships/work-from-home-{slug}-internships")
         
-        try:
-            r = requests.get(url, headers=self.headers, timeout=10)
-            if r.status_code == 200:
-                soup = BeautifulSoup(r.text, 'html.parser')
-                cards = soup.find_all('div', class_='individual_internship')
-                jobs = []
-                for card in cards:
-                    # Title & Company
-                    title_elem = card.find('a', class_='job-title-href')
-                    company_elem = card.find('p', class_='company-name') or card.find('div', class_='company_name')
-                    
-                    if not title_elem:
-                        continue
-                    
-                    title = title_elem.get_text().strip()
-                    company = company_elem.get_text().strip() if company_elem else "Unknown Company"
-                    link = "https://internshala.com" + title_elem['href'] if title_elem.get('href') else url
-                    
-                    # Details
-                    loc_elem = card.find('div', class_='locations') or card.find('a', class_='location_link')
-                    loc = loc_elem.get_text().strip() if loc_elem else "Remote"
-                    
-                    stipend_elem = card.find('span', class_='stipend')
-                    stipend = stipend_elem.get_text().strip() if stipend_elem else "Not specified"
-                    
-                    jobs.append({
-                        "title": title,
-                        "company": company,
-                        "location": loc,
-                        "salary": stipend,
-                        "link": link,
-                        "description": f"{title} internship at {company}",
-                        "source": "internshala"
-                    })
-                return jobs, "OK"
-            else:
-                return [], f"HTTP {r.status_code}"
-        except Exception as e:
-            return [], str(e)
+        jobs = []
+        seen_links = set()
+        
+        for url in urls:
+            try:
+                r = requests.get(url, headers=self.headers, timeout=10)
+                if r.status_code == 200:
+                    soup = BeautifulSoup(r.text, 'html.parser')
+                    cards = soup.find_all('div', class_='individual_internship') or soup.find_all('div', class_='job-internship-card')
+                    for card in cards:
+                        title_elem = card.find('a', class_='job-title-href')
+                        company_elem = card.find('p', class_='company-name') or card.find('div', class_='company_name') or card.find('p')
+                        
+                        if not title_elem:
+                            continue
+                        
+                        title = title_elem.get_text().strip()
+                        company = company_elem.get_text().strip() if company_elem else "Unknown Company"
+                        raw_link = title_elem.get('href', '')
+                        link = "https://internshala.com" + raw_link if raw_link.startswith('/') else raw_link or url
+                        
+                        if link in seen_links:
+                            continue
+                        seen_links.add(link)
+                        
+                        loc_elem = card.find('div', class_='locations') or card.find('a', class_='location_link')
+                        loc = loc_elem.get_text().strip() if loc_elem else ("Remote" if "work-from-home" in url else location)
+                        
+                        stipend_elem = card.find('span', class_='stipend') or card.find('span', class_='salary')
+                        stipend = stipend_elem.get_text().strip() if stipend_elem else "Not specified"
+                        
+                        jobs.append({
+                            "title": title,
+                            "company": company,
+                            "location": loc,
+                            "salary": stipend,
+                            "link": link,
+                            "description": f"Internshala opportunity for freshers: {title} at {company}",
+                            "source": "internshala"
+                        })
+                        if len(jobs) >= 30:
+                            break
+            except Exception as e:
+                logger.warning("Internshala sub-URL failed (%s): %s", url, e)
+            if len(jobs) >= 30:
+                break
+
+        if jobs:
+            return jobs, "OK"
+        return [], "No active listings"
 
     def _scrape_linkedin(self, keyword: str, location: str) -> tuple[List[Dict[str, Any]], str]:
-        """Scrapes LinkedIn Guest search API."""
+        """Scrapes LinkedIn Guest search API with entry-level and internship filters (f_E=1,2)."""
         url = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
+        is_remote = location.lower() in ["remote", "work from home"]
         params = {
             "keywords": keyword,
-            "location": location,
-            "start": "0",
-            "f_TPR": "r86400" # 24h
+            "location": "Remote" if is_remote else location,
+            "f_E": "1,2", # 1 = Internship, 2 = Entry Level / Fresher
+            "f_TPR": "r604800", # past 7 days
+            "start": "0"
         }
+        if is_remote:
+            params["f_WT"] = "2" # Remote
+            
         try:
             r = requests.get(url, params=params, headers=self.headers, timeout=10)
             if r.status_code == 200:
@@ -197,39 +382,114 @@ class ScoutScraper:
             return [], str(e)
 
     def _scrape_unstop(self, keyword: str, location: str) -> tuple[List[Dict[str, Any]], str]:
-        """Scrapes Unstop search public listings."""
-        url = f"https://unstop.com/jobs?filters=,job,&search={urllib.parse.quote(keyword)}"
+        """Scrapes Unstop search public API for fresher & graduate jobs."""
+        url = f"https://unstop.com/api/public/opportunity/search-result?opportunity=jobs&searchTerm={urllib.parse.quote(keyword)}&per_page=25"
         try:
             r = requests.get(url, headers=self.headers, timeout=10)
             if r.status_code == 200:
-                soup = BeautifulSoup(r.text, 'html.parser')
-                # Unstop matches dynamic JSON scripts usually, look for job-card structures
-                cards = soup.find_all('div', class_='opportunity-card') or soup.find_all('div', class_='card')
+                data = r.json().get("data", {})
+                items = data.get("data", [])
                 jobs = []
-                for card in cards:
-                    title_elem = card.find('h2') or card.find('h3')
-                    company_elem = card.find('div', class_='company-name') or card.find('p')
-                    link_elem = card.find('a', href=True)
-                    
-                    if not title_elem or not company_elem or not link_elem:
+                for item in items:
+                    title = item.get("title", "").strip()
+                    if not title:
                         continue
                     
-                    title = title_elem.get_text().strip()
-                    company = company_elem.get_text().strip()
-                    link = "https://unstop.com" + link_elem['href'] if not link_elem['href'].startswith('http') else link_elem['href']
+                    org = item.get("organisation", {})
+                    company = org.get("name") if isinstance(org, dict) else "Unknown Company"
+                    pub_url = item.get("public_url", "")
+                    link = f"https://unstop.com/{pub_url}" if pub_url else "https://unstop.com/jobs"
+                    
+                    region = item.get("region") or "India"
+                    if region == "online":
+                        region = "Remote"
+                    
+                    # Clean details html
+                    details = item.get("details", "")
+                    clean_desc = re.sub(r'<[^>]+>', ' ', details)[:300].strip() if details else f"Unstop Opportunity: {title} at {company}"
                     
                     jobs.append({
                         "title": title,
                         "company": company,
-                        "location": location,
+                        "location": region,
                         "salary": "Not specified",
                         "link": link,
-                        "description": f"Unstop Job opportunity: {title} at {company}",
+                        "description": clean_desc,
                         "source": "unstop"
                     })
                 return jobs, "OK"
             else:
                 return [], f"HTTP {r.status_code}"
+        except Exception as e:
+            return [], str(e)
+
+    def _scrape_jobicy(self, keyword: str) -> tuple[List[Dict[str, Any]], str]:
+        """Scrapes Jobicy public API for tech & remote jobs."""
+        tag = keyword.lower().replace(" ", "-")
+        url = f"https://jobicy.com/api/v2/remote-jobs?count=25&tag={urllib.parse.quote(tag)}"
+        try:
+            r = requests.get(url, headers=self.headers, timeout=10)
+            if r.status_code == 200:
+                data = r.json().get("jobs", [])
+                jobs = []
+                for item in data[:25]:
+                    if not isinstance(item, dict):
+                        continue
+                    title = item.get("jobTitle", "Unknown")
+                    company = item.get("companyName", "Unknown")
+                    salary = item.get("annualSalaryMin") or "Not specified"
+                    link = item.get("url", "")
+                    loc = item.get("jobGeo", "") or "Remote"
+                    desc = item.get("jobDescription", "")
+                    
+                    jobs.append({
+                        "title": title,
+                        "company": company,
+                        "location": f"Remote ({loc})" if "remote" not in loc.lower() else loc,
+                        "salary": str(salary),
+                        "link": link,
+                        "description": desc,
+                        "source": "jobicy"
+                    })
+                return jobs, "OK"
+            return [], f"HTTP {r.status_code}"
+        except Exception as e:
+            return [], str(e)
+
+    def _scrape_arbeitnow(self, keyword: str) -> tuple[List[Dict[str, Any]], str]:
+        """Scrapes Arbeitnow public API for tech and remote jobs."""
+        url = "https://www.arbeitnow.com/api/job-board-api"
+        try:
+            r = requests.get(url, headers=self.headers, timeout=10)
+            if r.status_code == 200:
+                data = r.json().get("data", [])
+                jobs = []
+                kw_words = keyword.lower().split()
+                for item in data:
+                    if not isinstance(item, dict):
+                        continue
+                    title = item.get("title", "Unknown")
+                    tags = " ".join(item.get("tags", []))
+                    desc = item.get("description", "")
+                    searchable = f"{title} {tags}".lower()
+                    
+                    if any(w in searchable for w in kw_words):
+                        loc = item.get("location", "Remote")
+                        if item.get("remote"):
+                            loc = f"Remote ({loc})" if "remote" not in loc.lower() else loc
+                        jobs.append({
+                            "title": title,
+                            "company": item.get("company_name", "Unknown"),
+                            "location": loc,
+                            "salary": "Not specified",
+                            "link": item.get("url", ""),
+                            "description": desc[:300],
+                            "source": "arbeitnow"
+                        })
+                    if len(jobs) >= 20:
+                        break
+                return jobs, "OK"
+            return [], f"HTTP {r.status_code}"
         except Exception as e:
             return [], str(e)
 
@@ -270,42 +530,45 @@ class ScoutScraper:
 
     def _get_fallback_jobs(self, site_name: str, keyword: str, location: str) -> tuple[List[Dict[str, Any]], str]:
         """
-        Cross-references jobs from alternative open sources like RemoteOK,
-        or uses RSS fallback structures, so that the search always returns data.
+        Cross-references jobs from alternative open sources like RemoteOK, Jobicy or Himalayas,
+        so that blocked sites (Indeed, Glassdoor, Wellfound) still provide verified job listings.
         """
-        # If the user is searching for remote jobs, RemoteOK is a perfect API fallback!
-        if location.lower() in ["remote", "global remote"]:
-            try:
-                r = requests.get("https://remoteok.com/api", headers=self.headers, timeout=10)
-                if r.status_code == 200:
-                    data = r.json()
-                    jobs = []
-                    for item in data[:40]:
-                        if not isinstance(item, dict):
-                            continue
-                        pos = item.get("position", "").lower()
-                        tags = [t.lower() for t in item.get("tags", [])]
-                        
-                        # Match keyword
-                        match = False
-                        for kw in keyword.lower().split():
-                            if kw in pos or any(kw in tag for tag in tags):
-                                match = True
-                                break
-                        
-                        if match:
-                            jobs.append({
-                                "title": item.get("position", "Unknown"),
-                                "company": item.get("company", "Unknown"),
-                                "location": "Remote",
-                                "salary": "Not specified",
-                                "link": item.get("url", f"https://remoteok.com/remote-jobs/{item.get('id', '')}"),
-                                "description": item.get("description", ""),
-                                "source": site_name # attribution
-                            })
-                    if jobs:
-                        return jobs[:5], "RemoteOK API aggregator"
-            except Exception as e:
-                logger.warning("RemoteOK fallback failed: %s", e)
+        # Primary fallback: RemoteOK
+        try:
+            r = requests.get("https://remoteok.com/api", headers=self.headers, timeout=10)
+            if r.status_code == 200:
+                data = r.json()
+                jobs = []
+                for item in data[1:60]:
+                    if not isinstance(item, dict):
+                        continue
+                    pos = item.get("position", "").lower()
+                    tags = [t.lower() for t in item.get("tags", [])]
+                    
+                    match = any(kw in pos or any(kw in tag for tag in tags) for kw in keyword.lower().split())
+                    if match:
+                        jobs.append({
+                            "title": item.get("position", "Unknown"),
+                            "company": item.get("company", "Unknown"),
+                            "location": "Remote",
+                            "salary": "Not specified",
+                            "link": item.get("url", f"https://remoteok.com/remote-jobs/{item.get('id', '')}"),
+                            "description": item.get("description", ""),
+                            "source": site_name
+                        })
+                if jobs:
+                    return jobs[:5], "RemoteOK aggregator"
+        except Exception as e:
+            logger.warning("RemoteOK fallback failed: %s", e)
+
+        # Secondary fallback: Himalayas API
+        try:
+            h_jobs, _ = self._scrape_himalayas(keyword)
+            if h_jobs:
+                for j in h_jobs:
+                    j["source"] = site_name
+                return h_jobs[:5], "Himalayas aggregator"
+        except Exception as e:
+            logger.warning("Himalayas fallback failed: %s", e)
 
         return [], "No real results / blocked"
