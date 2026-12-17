@@ -314,6 +314,50 @@ def _resume_highlights(sections, title, description):
     projects.sort(key=lambda item: item[0], reverse=True)
     return {'skills': skills[:12], 'projects': [excerpt for _, excerpt in projects[:5]]}
 
+def _prioritize_resume_section(section, job_text):
+    """Move only independently recognizable original entries; leave ambiguous layouts alone."""
+    lines = section.splitlines(keepends=True)
+    if not lines:
+        return section, False
+    heading = lines[0].strip().rstrip(':').lower()
+    if heading == 'projects':
+        positions = [i for i in range(1, len(lines)) if lines[i].strip()]
+        # A line without a title/skills separator may be a wrapped description.
+        if len(positions) < 2 or any(not re.search(r'\s[—–]\s', lines[i]) for i in positions):
+            return section, False
+        def project_score(line):
+            text = clean(line)
+            return sum(contains(job_text, skill) and contains(text, skill) for skill in SKILLS)
+        original = [lines[i] for i in positions]
+        ordered = sorted(original, key=project_score, reverse=True)
+        if ordered == original:
+            return section, False
+        # A final line without a newline needs a separator when it moves upwards.
+        endings = ['\n' if not line.endswith(('\r', '\n')) and i < len(positions) - 1 else ''
+                   for i, line in enumerate(ordered)]
+        for pos, line, ending in zip(positions, ordered, endings):
+            lines[pos] = line + ending
+        return ''.join(lines), True
+    if not re.fullmatch(r'(?:technical\s+)?skills(?:\s*(?:&|and)\s*interests)?', heading):
+        return section, False
+    match_skills = re.search(r'(?ims)^(\s*(?:technical|technical skills)\s*:\s*)(.*?)(?=^\s*(?:languages?|interests|soft skills|other)\s*:|\Z)', section)
+    if not match_skills:
+        return section, False
+    content = match_skills.group(2)
+    trailing = re.search(r'\s*$', content).group()
+    parts = [part.strip() for part in re.split(r',\s*(?![^()]*\))', content.rstrip())]
+    # Preserve qualifiers and refuse lists with wrapped prose, bullets or unclear structure.
+    if len(parts) < 2 or any(not re.fullmatch(r'[\w+.#/ -]+(?:\s*\([^()\n]*\))?', part) for part in parts):
+        return section, False
+    def skill_score(part):
+        name = re.sub(r'\s*\([^()]*\)\s*$', '', part).strip()
+        return int(len(name) > 2 and contains(job_text, clean(name)))
+    ordered = sorted(parts, key=skill_score, reverse=True)
+    if ordered == parts:
+        return section, False
+    revised = ', '.join(ordered) + trailing
+    return section[:match_skills.start(2)] + revised + section[match_skills.end(2):], True
+
 @app.post('/api/resume/tailor')
 def tailor(payload: Tailor, user=Depends(current_user)):
     llm = GeminiClient()
@@ -346,17 +390,32 @@ def tailor(payload: Tailor, user=Depends(current_user)):
                    and sorted(order) == list(range(len(source_sections))))
     if not valid_order:
         order = list(range(len(source_sections)))
-    if order == list(range(len(source_sections))):
+    job_text = clean(payload.title + ' ' + payload.description)
+    highlights = _resume_highlights(source_sections, payload.title, payload.description)
+    def relevant_section(index):
+        heading = source_sections[index].splitlines()[0].strip().rstrip(':').lower()
+        return ((heading == 'projects' and bool(highlights['projects'])) or
+                (bool(re.fullmatch(r'(?:technical\s+)?skills(?:\s*(?:&|and)\s*interests)?', heading))
+                 and bool(highlights['skills'])))
+    order = [i for i in order if relevant_section(i)] + [i for i in order if not relevant_section(i)]
+    prioritized = [_prioritize_resume_section(section, job_text) for section in source_sections]
+    did_prioritize = any(changed for _, changed in prioritized)
+    if order == list(range(len(source_sections))) and not did_prioritize:
         resume = payload.text
         changes = ['Kept your original wording and section order.']
     else:
         resume = '\n\n'.join(part for part in [''.join(preamble).strip('\r\n'),
-                                                *(source_sections[i] for i in order)] if part)
-        changes = ['Reordered existing sections for this job; kept the original wording.']
+                                                *(prioritized[i][0] for i in order)] if part)
+        changes = []
+        if order != list(range(len(source_sections))):
+            changes.append('Reordered existing sections for this job.')
+        if did_prioritize:
+            changes.append('Moved matching original skills or complete project entries earlier.')
+        changes.append('Kept the original wording and qualifications.')
     gaps = result.get('gaps')
     gaps = [item[:500] for item in gaps[:10] if isinstance(item, str) and item.strip()] if isinstance(gaps, list) else []
     return {'resume': resume, 'changes': changes, 'gaps': gaps,
-            'highlights': _resume_highlights(source_sections, payload.title, payload.description)}
+            'highlights': highlights}
 
 app.mount('/', StaticFiles(directory=str(Path(__file__).resolve().parent.parent / 'frontend'), html=True), name='frontend')
 

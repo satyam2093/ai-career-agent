@@ -67,6 +67,35 @@ def test_tailoring_highlights_only_matching_original_skills_and_projects():
     assert all(excerpt in original for values in result['highlights'].values() for excerpt in values)
     assert 'Invented expertise' not in str(result)
 
+def test_tailoring_prioritizes_complete_original_projects_and_qualified_skills():
+    original = ('Candidate\n\nExperience\nLearnt React; assisted a team.\n\n'
+                'Projects\nWeb app — React, HTML\nSQL study — SQL, Excel\n'
+                'Vision project — Python, Computer Vision\n\n'
+                'Skills & Interests\nTechnical: React (Beginner), SQL (Intermediate), Python (Advanced)\n'
+                'Language: English\nInterests: Music\n')
+    payload = website.Tailor(text=original, title='Python Vision Intern', company='Example',
+                             description='Python computer vision and SQL internship role.')
+    class LLM:
+        model = True
+        def ask_json(self, prompt): return {'section_order': [0, 1, 2], 'gaps': []}
+    with patch.object(website, 'GeminiClient', return_value=LLM()):
+        result = website.tailor(payload, user=USER)
+    output = result['resume']
+    assert output.index('Projects') < output.index('Experience')
+    assert output.index('Skills & Interests') < output.index('Experience')
+    assert output.index('Vision project — Python, Computer Vision') < output.index('Web app — React, HTML')
+    assert output.index('SQL (Intermediate)') < output.index('React (Beginner)')
+    assert output.index('Python (Advanced)') < output.index('React (Beginner)')
+    assert 'Learnt React; assisted a team.' in output
+    assert all(output.count(item) == 1 for item in ['React (Beginner)', 'SQL (Intermediate)', 'Python (Advanced)', 'Language: English', 'Interests: Music'])
+    assert 'Applied React' not in output
+
+def test_tailoring_does_not_split_ambiguous_multiline_projects_or_skill_prose():
+    section = 'Projects\nWebsite — React\nHelped build it with a team\nVision — Python\n'
+    skills = 'Skills & Interests\nTechnical: Python, worked with a team\nand gained practical exposure\nInterests: Music\n'
+    assert website._prioritize_resume_section(section, 'python') == (section, False)
+    assert website._prioritize_resume_section(skills, 'python') == (skills, False)
+
 @pytest.fixture(scope='session', autouse=True)
 def close_test_database():
     yield
