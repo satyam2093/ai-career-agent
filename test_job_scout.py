@@ -183,11 +183,11 @@ def test_internship_detail_fields_are_scoped_to_posting_card():
     class Response:
         status_code = 200
         def iter_content(self, _):
-            yield b'''<div class="details_container"><div class="individual_internship">
+            yield b'''<div id="details_container"><div class="detail_view"><div class="individual_internship">
               <div class="other_detail_item"><div class="item_heading">Duration</div><div class="item_body">1 Month</div></div>
               <div class="other_detail_item"><div class="item_heading">Stipend</div><div class="item_body"><span class="stipend">Unpaid</span></div></div>
               <div class="other_detail_item"><div class="item_heading">Apply By</div><div class="item_body">16 Jan 2027</div></div>
-              </div><div class="internship_details">Python</div></div>
+              </div></div><div class="internship_details">Python</div></div>
               <div class="individual_internship"><span class="stipend">5000</span></div>'''
     with patch.object(website.requests, 'get', return_value=Response()):
         enriched = website._verify_remote_india(job)

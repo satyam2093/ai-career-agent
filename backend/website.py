@@ -88,7 +88,7 @@ def _verify_remote_india(job):
             if len(body) > 1024 * 1024:
                 return job
         soup = BeautifulSoup(bytes(body), 'html.parser')
-        card = soup.select_one('.details_container .individual_internship')
+        card = soup.select_one('#details_container .detail_view .individual_internship, .details_container .individual_internship')
         if card:
             job = {**job, **internship_card_fields(card)}
         # Avoid navigation, unrelated postings and footer text as eligibility evidence.
