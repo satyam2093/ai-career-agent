@@ -26,6 +26,7 @@ async function loadAlerts() {
   container.className = 'job-list';
   data.alerts.forEach(job => {
     const card = el('article', '', 'job'); card.append(el('div', job.source || 'Job source', 'source'), el('h3',job.title || 'Untitled role'), el('p',[job.company,job.location].filter(Boolean).join(' · ')), el('p',job.shared_terms.length ? 'Shared resume terms: ' + job.shared_terms.join(', ') : 'Review the listing for relevance.'));
+    if (job.location_status === 'unverified') card.append(el('p', 'Location unverified — check whether applicants in India are eligible.'));
     if (/^https?:\/\//i.test(job.link)) { const link = el('a','View job ↗'); link.href = job.link; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link); }
     const button = el('button','Tailor resume ↗'); button.onclick = () => { jobs.push(job); tailor(jobs.length - 1, button); }; card.append(button); container.append(card);
   });
@@ -69,6 +70,7 @@ function renderJobs() {
   container.className = 'job-list';
   jobs.forEach((job, index) => {
     const card = el('article', '', 'job'); card.append(el('div',job.source || 'Job source','source'), el('h3',job.title || 'Untitled role'), el('p',[job.company, job.location].filter(Boolean).join(' · ')), el('p',job.shared_terms.length ? 'Shared resume terms: ' + job.shared_terms.join(', ') : 'Review the listing for relevance.'));
+    if (job.location_status === 'unverified') card.append(el('p', 'Location unverified — check whether applicants in India are eligible.'));
     const link = el('a','View job ↗'); link.href = job.link; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link);
     const button = el('button','Tailor resume ↗'); button.onclick = () => tailor(index, button); card.append(button); container.append(card);
   });

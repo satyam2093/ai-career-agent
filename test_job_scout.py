@@ -108,8 +108,8 @@ def test_match_filters_unrelated_roles_and_geographic_restrictions():
 
 @pytest.mark.parametrize('location,description,expected', [
     ('In-Office', 'Available locations: Lisbon, Portugal', False),
-    ('In-Office', 'Location not specified', False),
-    ('Remote', 'Python role', False),
+    ('In-Office', 'Location not specified', True),
+    ('Remote', 'Python role', True),
     ('Austin, TX', 'Python role', False),
     ('Bengaluru, India', 'Python role', True),
     ('Remote (Worldwide)', 'Work from anywhere', True),
@@ -118,6 +118,24 @@ def test_match_filters_unrelated_roles_and_geographic_restrictions():
 def test_india_location_requires_evidence(location, description, expected):
     from backend.matching import india_eligible
     assert india_eligible({'title': 'Python Intern', 'location': location, 'description': description}) is expected
+
+
+def test_location_classification_distinguishes_remote_unknown_and_foreign():
+    from backend.matching import india_location
+    job = {'title': 'Python Intern', 'location': 'Remote', 'description': 'Python'}
+    assert india_location(job) == 'unverified'
+    assert india_location({**job, 'location': 'India (Remote)'}) == 'confirmed'
+    assert india_location({**job, 'description': '&lt;h3&gt;Available Locations&lt;/h3&gt; Lisbon, Portugal'}) == 'outside'
+    assert india_location({**job, 'title': 'Python Intern - London, UK'}) == 'outside'
+    assert india_location({**job, 'location': 'Worldwide', 'description': 'Applicants must be located in the United States'}) == 'outside'
+
+
+def test_unverified_alerts_are_shown_with_location_warning():
+    accounts.save_profile(accounts.ProfileInput(resume='Python and SQL experience building data pipelines.', role='Data Analyst', location='India', alerts_enabled=True), USER)
+    with accounts.Session.begin() as db:
+        db.add(accounts.WebsiteAlert(user_id=USER['id'], title='Python Intern', company='Example', location='Remote', source='Example', description='Python', link='https://example.com/remote', shared_terms='["python"]'))
+    data = client.get('/api/alerts').json()['alerts']
+    assert len(data) == 1 and data[0]['location_status'] == 'unverified'
 
 
 def test_company_name_is_not_counted_as_a_resume_skill():
@@ -192,3 +210,23 @@ def test_company_feed_uses_posting_urls_and_reports_failures():
         jobs, status = company_boards.fetch_company_jobs()
     assert status == 'OK' and len(jobs) == 1
     assert jobs[0]['link'] == 'https://job-boards.greenhouse.io/example/jobs/123'
+
+
+def test_search_expands_skills_and_marks_unverified_locations():
+    jobs = [
+        {'title': 'Python Intern', 'company': 'A', 'location': 'Remote', 'description': 'Python', 'link': 'https://example.com/remote', 'source': 'internshala'},
+        {'title': 'Python Intern', 'company': 'B', 'location': 'Bengaluru', 'description': 'Python', 'link': 'https://example.com/india', 'source': 'internshala'},
+        {'title': 'Python Intern - London, UK', 'company': 'C', 'location': 'Remote', 'description': 'Python', 'link': 'https://example.com/uk', 'source': 'internshala'},
+    ]
+    with patch.object(website.ScoutScraper, '_scrape_remoteok', return_value=([], 'OK')), \
+         patch.object(website.ScoutScraper, '_scrape_remotive', return_value=([], 'OK')), \
+         patch.object(website.ScoutScraper, '_scrape_linkedin', return_value=([], 'OK')), \
+         patch.object(website.ScoutScraper, '_scrape_internshala', return_value=(jobs, 'OK')) as source, \
+         patch.object(website.ScoutScraper, '_scrape_unstop', return_value=([], 'OK')), \
+         patch.object(website.ScoutScraper, '_scrape_indeed', return_value=([], 'OK')), \
+         patch.object(website, 'fetch_company_jobs', return_value=([], 'OK')), \
+         patch.object(website, 'GeminiClient') as llm:
+        llm.return_value.model = None
+        result = website.search(website.Search(text='Python and SQL experience with data science projects.', role='Intern', location='India'), user=USER)
+    assert {call.args[0] for call in source.call_args_list} == {'Intern', 'python', 'data science'}
+    assert [(job['link'], job['location_status']) for job in result['jobs']] == [('https://example.com/india', 'confirmed'), ('https://example.com/remote', 'unverified')]

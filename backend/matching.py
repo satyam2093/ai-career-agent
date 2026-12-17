@@ -9,27 +9,33 @@ SKILLS = ('python', 'sql', 'java', 'javascript', 'react', 'mongodb', 'machine le
 GENERIC = {'intern', 'internship', 'internships', 'junior', 'entry', 'level', 'fresher', 'remote', 'the', 'and', 'for', 'of', 'a'}
 
 def clean(text):
-    return unescape(re.sub(r'<[^>]*>', ' ', text or '')).lower()
+    return re.sub(r'<[^>]*>', ' ', unescape(text or '')).lower()
 
 def contains(text, phrase):
     return bool(re.search(r'(?<![a-z0-9])' + re.escape(phrase) + r'(?![a-z0-9])', text))
 
 INDIA_PLACES = re.compile(r'\b(india|indian|bengaluru|bangalore|hyderabad|pune|mumbai|delhi|noida|gurgaon|gurugram|chennai|kolkata|kochi|cochin|ahmedabad|jaipur|patna|bhubaneswar|chandigarh|indore|coimbatore|mysore|mysuru|thiruvananthapuram|trivandrum|visakhapatnam|goa|odisha|kerala|tamil nadu|karnataka|maharashtra|telangana|uttar pradesh|west bengal|bihar)\b', re.I)
 
-def india_eligible(job):
-    """Require location evidence; do not treat a bare Remote or Hybrid as India."""
+FOREIGN_PLACES = r'(?:usa|u\.s\.|united states|canada|europe|emea|uk|united kingdom|england|london|portugal|lisbon|australia|sydney|germany|singapore|malaysia|korea|new zealand|austin|texas)'
+
+def india_location(job):
+    """Classify location as confirmed, unverified, or outside India."""
     loc = clean(job.get('location', ''))
     title = clean(job.get('title', ''))
     description = clean(job.get('description', ''))
+    restriction = r'\b(?:must|only|eligible|based|located|residing|resident|hiring|office|locations?)\b.{0,55}\b' + FOREIGN_PLACES + r'\b'
+    if re.search(restriction, description) and not INDIA_PLACES.search(loc):
+        return 'outside'
     if INDIA_PLACES.search(loc):
-        return True
-    # A global remote listing must not also state a restriction to a foreign region.
+        return 'confirmed'
+    if re.search(r'\b' + FOREIGN_PLACES + r'\b', loc + ' ' + title):
+        return 'outside'
     if re.search(r'\b(worldwide|anywhere in the world|global remote)\b', loc):
-        restriction = r'\b(?:must|only|eligible|based|located|residing|resident|hiring)\b.{0,40}\b(?:usa|u\.s\.|united states|canada|europe|uk|united kingdom|portugal|lisbon|australia)\b'
-        return not re.search(restriction, description)
-    # Work arrangement labels are not locations. A country/city in a posting title
-    # or description may identify a different workplace; unknown remains excluded.
-    return False
+        return 'confirmed'
+    return 'unverified'
+
+def india_eligible(job):
+    return india_location(job) != 'outside'
 
 def internship_tier(job, role):
     if not re.search(r'\bintern(?:ship|ships)?\b', role.lower()):
