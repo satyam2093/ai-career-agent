@@ -10,11 +10,12 @@ async function loadProfile() {
   $('auth-form').hidden = true; $('signed-in').hidden = false; $('account-email').textContent = 'Signed in as ' + profile.email;
   $('resume').value = profile.resume; $('role').value = profile.role; $('location').value = profile.location; $('alerts').checked = profile.alerts_enabled;
   $('alerts-section').hidden = false;
+  $('alerts-nav').href = '#alerts-section';
   await loadAlerts().catch(error => { $('alerts-status').textContent = error.message; });
 }
 $('signup').onclick = () => run($('signup'), $('account-status'), async () => { const data = await api('/api/account/signup', {email:$('email').value, password:$('password').value}); $('account-status').textContent = data.message; }, 'Creating account…');
 $('login').onclick = () => run($('login'), $('account-status'), async () => { const data = await api('/api/account/login', {email:$('email').value, password:$('password').value}); token = data.access_token; sessionStorage.setItem('job_scout_token', token); await loadProfile(); $('password').value = ''; $('account-status').textContent = 'Signed in.'; }, 'Signing in…');
-$('logout').onclick = () => { sessionStorage.removeItem('job_scout_token'); token = ''; $('auth-form').hidden = false; $('signed-in').hidden = true; $('alerts-section').hidden = true; $('alerts-list').replaceChildren(); $('resume').value = ''; $('role').value = ''; $('account-status').textContent = 'Signed out.'; };
+$('logout').onclick = () => { sessionStorage.removeItem('job_scout_token'); token = ''; $('auth-form').hidden = false; $('signed-in').hidden = true; $('alerts-section').hidden = true; $('alerts-nav').href = '#account'; $('alerts-list').replaceChildren(); $('resume').value = ''; $('role').value = ''; $('account-status').textContent = 'Signed out.'; };
 $('save-profile').onclick = () => run($('save-profile'), $('account-status'), async () => { await api('/api/account/profile', {resume:$('resume').value, role:$('role').value, location:$('location').value, alerts_enabled:$('alerts').checked}); $('account-status').textContent = 'Profile and preferences saved.'; }, 'Saving profile…');
 if (token) loadProfile().catch(() => { sessionStorage.removeItem('job_scout_token'); token = ''; $('account-status').textContent = 'Your session expired. Please sign in again.'; });
 async function loadAlerts() {
@@ -91,6 +92,13 @@ function tailor(index, button) {
   }, 'Tailoring resume…');
 }
 $('download').onclick = () => { const url = URL.createObjectURL(new Blob([$('tailored').value], {type:'text/plain;charset=utf-8'})); const a = document.createElement('a'); a.href=url; a.download='job-scout-resume.txt'; a.click(); URL.revokeObjectURL(url); };
+$('download-pdf').onclick = () => run($('download-pdf'), $('pdf-status'), async () => {
+  let response;
+  try { response = await fetch(API_BASE + '/api/resume/pdf', {method:'POST', headers:{'Content-Type':'application/json', ...(token ? {Authorization:'Bearer ' + token} : {})}, body:JSON.stringify({text:$('tailored').value})}); }
+  catch (_) { throw Error('Could not reach the Job Scout API. Please try again.'); }
+  if (!response.ok) { const data = await response.json().catch(() => ({})); throw Error(typeof data.detail === 'string' ? data.detail : 'Could not create the PDF. Please try again.'); }
+  const url = URL.createObjectURL(await response.blob()); const a = document.createElement('a'); a.href = url; a.download = 'job-scout-resume.pdf'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}, 'Preparing PDF…');
 
 
 

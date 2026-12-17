@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import fitz
-from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request, Depends
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request, Depends, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -184,6 +184,57 @@ def analyze(payload: Resume, user=Depends(current_user)):
     if not isinstance(result, dict):
         raise HTTPException(502, "Resume analysis is temporarily unavailable. Please try again.")
     return result
+
+@app.post('/api/resume/pdf')
+def resume_pdf(payload: Resume, user=Depends(current_user)):
+    """Create a searchable, multipage PDF from the user's edited resume text."""
+    candidates = [Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'),
+                  Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts' / 'arial.ttf']
+    font_path = next((path for path in candidates if path.is_file()), None)
+    if font_path is None:
+        raise HTTPException(503, 'PDF download is temporarily unavailable.')
+    font = fitz.Font(fontfile=str(font_path))
+    document = fitz.open()
+    try:
+        page = document.new_page(width=595, height=842)
+        writer = fitz.TextWriter(page.rect)
+        y, left, line_height, size, max_width = 54, 48, 15, 10, 499
+        def emit(line):
+            nonlocal page, writer, y
+            if y > 790:
+                writer.write_text(page)
+                page = document.new_page(width=595, height=842)
+                writer = fitz.TextWriter(page.rect)
+                y = 54
+            if line:
+                writer.append((left, y), line, font=font, fontsize=size)
+            y += line_height
+        for raw in payload.text.splitlines():
+            words = raw.split()
+            if not words:
+                emit('')
+                continue
+            current = ''
+            for word in words:
+                candidate = (current + ' ' + word).strip()
+                if current and font.text_length(candidate, fontsize=size) > max_width:
+                    emit(current)
+                    current = ''
+                # Split exceptionally long words so they remain on the page.
+                while word and font.text_length(word, fontsize=size) > max_width:
+                    end = 1
+                    while end < len(word) and font.text_length(word[:end + 1], fontsize=size) <= max_width:
+                        end += 1
+                    emit(word[:end])
+                    word = word[end:]
+                current = (current + ' ' + word).strip()
+            if current:
+                emit(current)
+        writer.write_text(page)
+        content = document.tobytes(garbage=4, deflate=True)
+    finally:
+        document.close()
+    return Response(content, media_type='application/pdf', headers={'Content-Disposition': 'attachment; filename="job-scout-resume.pdf"', 'Cache-Control': 'no-store'})
 
 @app.post('/api/jobs/search')
 def search(payload: Search, user=Depends(current_user)):

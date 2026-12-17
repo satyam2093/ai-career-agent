@@ -127,6 +127,22 @@ def test_profile_is_private_and_alerts_require_profile():
     website.app.dependency_overrides[accounts.current_user] = lambda: {**USER, 'id': 'other-user'}
     assert client.get('/api/account/profile').json()['resume'] == ''
 
+def test_pdf_download_uses_edited_text_and_handles_multiple_pages():
+    import fitz
+    text = 'Candidate Name\nPython \u2022 SQL \u2014 r\u00e9sum\u00e9\n' + ('A project built with Python and SQL.\n' * 80) + 'Final edited line'
+    response = client.post('/api/resume/pdf', json={'text': text})
+    assert response.status_code == 200
+    assert response.headers['content-type'] == 'application/pdf'
+    assert response.headers['cache-control'] == 'no-store'
+    with fitz.open(stream=response.content, filetype='pdf') as document:
+        extracted = ' '.join(page.get_text() for page in document).replace('\u00a0', ' ')
+        assert len(document) >= 2
+        assert 'Python \u2022 SQL \u2014 r\u00e9sum\u00e9' in extracted
+        assert 'Final edited line' in extracted
+    website.app.dependency_overrides.clear()
+    with patch.object(accounts, 'url', 'https://example.com'), patch.object(accounts, 'key', 'test'):
+        assert client.post('/api/resume/pdf', json={'text': text}).status_code == 401
+
 
 def test_website_alerts_are_private_deduplicated_and_honour_opt_out():
     accounts.save_profile(accounts.ProfileInput(resume='Python and SQL experience building data pipelines.', role='Data Analyst', alerts_enabled=True), USER)
