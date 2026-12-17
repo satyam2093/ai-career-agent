@@ -24,6 +24,7 @@ def close_test_database():
 def setup_function():
     website.app.dependency_overrides[accounts.current_user] = lambda: USER
     with accounts.Session.begin() as db:
+        db.query(accounts.WebsiteAlert).delete()
         db.query(accounts.AlertedJob).delete()
         db.query(accounts.Profile).delete()
 
@@ -45,20 +46,26 @@ def test_profile_is_private_and_alerts_require_profile():
     assert client.get('/api/account/profile').json()['resume'] == ''
 
 
-def test_alert_sends_once_and_honours_opt_out():
+def test_website_alerts_are_private_deduplicated_and_honour_opt_out():
     accounts.save_profile(accounts.ProfileInput(resume='Python and SQL experience building data pipelines.', role='Data Analyst', alerts_enabled=True), USER)
-    job = {'title': 'Data Analyst', 'company': 'Example', 'location': 'India', 'link': 'https://example.com/1', 'shared_terms': ['python']}
-    with patch.object(daily_alerts, 'search', return_value={'jobs': [job]}), patch.object(daily_alerts, 'send_alert') as send:
+    job = {'title': 'Data Analyst', 'company': 'Example', 'location': 'India', 'source': 'Example', 'description': 'A job description', 'link': 'https://example.com/1', 'shared_terms': ['python']}
+    with patch.object(daily_alerts, 'search', return_value={'jobs': [job, job], 'sources': {'Example': 'OK'}}) as search:
         daily_alerts.run()
         daily_alerts.run()
-        assert send.call_count == 1
+        assert search.call_count == 1
+        assert len(client.get('/api/alerts').json()['alerts']) == 1
+        website.app.dependency_overrides[accounts.current_user] = lambda: {**USER, 'id': 'other-user'}
+        assert client.get('/api/alerts').json()['alerts'] == []
+        website.app.dependency_overrides[accounts.current_user] = lambda: USER
         with accounts.Session.begin() as db:
             db.get(accounts.Profile, USER['id']).last_alert_date = ''
         daily_alerts.run()
-        assert send.call_count == 1
+        assert len(client.get('/api/alerts').json()['alerts']) == 1
         accounts.save_profile(accounts.ProfileInput(resume='Python and SQL experience building data pipelines.', role='Data Analyst', alerts_enabled=False), USER)
+        with accounts.Session.begin() as db:
+            db.get(accounts.Profile, USER['id']).last_alert_date = ''
         daily_alerts.run()
-        assert send.call_count == 1
+        assert search.call_count == 2
 
 
 
@@ -79,10 +86,9 @@ def test_alert_trigger_requires_secret_and_prevents_overlap():
             run.assert_called_once()
 
 
-def test_brevo_delivery_uses_https():
-    job = {'title': 'Analyst', 'company': 'Example', 'location': 'Remote', 'link': 'https://example.com/job'}
-    with patch.dict(os.environ, {'BREVO_API_KEY': 'test-key', 'SMTP_FROM': 'sender@example.com'}), patch.object(daily_alerts.requests, 'post') as post:
-        daily_alerts.send_alert('recipient@example.com', 'Analyst', [job])
-        assert post.call_args.args[0] == 'https://api.brevo.com/v3/smtp/email'
-        assert post.call_args.kwargs['json']['to'][0]['email'] == 'recipient@example.com'
-        post.return_value.raise_for_status.assert_called_once()
+def test_failed_sources_are_retried():
+    accounts.save_profile(accounts.ProfileInput(resume='Python and SQL experience building data pipelines.', role='Data Analyst', alerts_enabled=True), USER)
+    with patch.object(daily_alerts, 'search', return_value={'jobs': [], 'sources': {'Example': 'Unavailable'}}) as search:
+        daily_alerts.run()
+        daily_alerts.run()
+        assert search.call_count == 2

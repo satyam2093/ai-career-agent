@@ -1,28 +1,22 @@
 # Job Scout setup and deployment
 
-Job Scout uses a static Netlify frontend, a separate Python API and scheduler, Supabase Auth, a persistent PostgreSQL database and an SMTP email provider. Source coverage remains best-effort: some job boards block automated access or return incomplete listings. Matches use shared terms, not a validated relevance score. Gemini-generated resumes must be reviewed for accuracy.
+Job Scout uses a Netlify frontend, a Python API on Render, Supabase Auth and PostgreSQL. Daily matches appear in the signed-in user's website inbox; no email alert provider is needed. Job source coverage is best-effort and matches use shared terms, not a validated relevance score. Review generated resumes for accuracy.
 
 ## Local Python
 
-The former `venv` points to a missing Windows Store Python installation. A standalone Python 3.11.9 runtime is installed in `.job-scout-python`. Once pip and dependencies are installed, run:
+Use the standalone Python runtime rather than the old Windows Store virtual environment:
 
 ```powershell
 .\.job-scout-python\python.exe -m pip install -r requirements.txt -r requirements-dev.txt
 .\.job-scout-python\python.exe -m uvicorn backend.website:app --host 127.0.0.1 --port 8000
 ```
 
-Open http://127.0.0.1:8000. Configure `.env` as described below. The runtime directory is ignored by Git. Do not rely on the old `venv`.
+## Deployment configuration
 
-## Services and configuration
+1. Configure Supabase email/password authentication and set the Auth Site URL to the Netlify site. Supabase's default confirmation email service is restricted; a custom sender is needed for public signups when email confirmation is enabled.
+2. Set `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `JOB_SCOUT_DATABASE_URL`, and `GEMINI_API_KEY` on the Python API. The backend creates its tables and enables PostgreSQL row-level security. Resumes are stored as text and sent to Gemini for analysis and tailoring.
+3. Start the API with `uvicorn backend.website:app --host 0.0.0.0 --port $PORT`. Set `ALLOWED_ORIGINS` to the exact Netlify origin.
+4. Set `JOB_SCOUT_API_URL` on Netlify to the API origin. Set the same strong, private `ALERT_TRIGGER_SECRET` on both Netlify and Render. Redeploy both services after changing their settings. The scheduled Netlify function triggers searches around 09:00 India time and stores up to 10 new matches per opted-in user. Free hosting and source availability mean delivery time and results are not guaranteed.
+5. Sign in, save a resume, role and location, and enable daily matches. Check the inbox after a scheduled search. Check account isolation and source availability before inviting users.
 
-1. Create a Supabase project. Enable email/password sign-in and **Confirm email**; set the Auth Site URL to the final Netlify URL and configure an email provider for confirmation messages. Use the project's URL and **anon/publishable legacy JWT key**, not a service-role key, for `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
-2. Provision a persistent PostgreSQL database. Set `JOB_SCOUT_DATABASE_URL` to its connection string. The API creates its two tables and enables row-level security on PostgreSQL; the backend database role must own those tables and have permission to create tables and alter them. Restrict direct database credentials to the API and scheduler. Back up and encrypt the database with the hosting provider. SQLite is only a local default and is not suitable for hosted deployments.
-3. Configure a transactional SMTP provider with a verified sending address. Set `SMTP_HOST`, `SMTP_PORT` (STARTTLS, normally 587), `SMTP_USERNAME`, `SMTP_PASSWORD`, and `SMTP_FROM`. The worker sends only to confirmed account emails with alerts explicitly enabled.
-4. Set `GEMINI_API_KEY` on the API. Resumes are transmitted to Gemini for analysis and tailoring. The database stores resume text, target role, location, email and alert preferences; it does not store the uploaded PDF.
-5. Host this repository's Python API on a persistent backend service. Install `requirements.txt`; start it with `uvicorn backend.website:app --host 0.0.0.0 --port $PORT`. Set the variables above and `ALLOWED_ORIGINS` to the exact HTTPS Netlify origin. The backend needs public HTTPS for the browser, and should have platform-level request rate limits before public use.
-6. Schedule exactly **one** worker instance to run `python -m backend.daily_alerts` at `30 3 * * *` UTC (09:00 India time). It needs the same database, Supabase, and SMTP variables as the API. The worker searches for each opted-in profile, emails up to 10 new links with shared resume terms, and records links after successful SMTP acceptance. No email is sent if no matching jobs are available. It can retry failures later the same day; run no overlapping workers. A crash after SMTP accepts a message and before database commit can cause a duplicate. SMTP acceptance is not proof of final delivery.
-7. Import the repository on Netlify. `netlify.toml` supplies the build command and publish directory. Set the Netlify build variable `JOB_SCOUT_API_URL` to the backend HTTPS origin, without a trailing slash, then deploy. This value is public; never put secrets in it. Configure Supabase redirect URL and backend `ALLOWED_ORIGINS` using the resulting Netlify URL, then redeploy/restart as needed.
-
-## Verification before inviting users
-
-Confirm email registration and sign-in; save a resume and reload it; enable alerts, run the worker once with a test account and verified sender, and confirm the email arrives; disable alerts and confirm no email is sent. Check another account cannot access the first profile. Also verify the sources and resume tailoring with live credentials. This project does not yet provide password reset, self-service account deletion, automated data retention, or production-grade abuse controls.
+This project does not yet provide password reset, self-service account deletion, automated data retention, or production-grade abuse controls.

@@ -9,7 +9,7 @@ load_dotenv()
 import requests
 from fastapi import Depends, Header, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import Boolean, Column, String, Text, create_engine, text
+from sqlalchemy import Boolean, Column, DateTime, Integer, String, Text, create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 from sqlalchemy.engine import make_url
 
@@ -42,6 +42,18 @@ class AlertedJob(Base):
     user_id = Column(String(64), primary_key=True)
     link = Column(String(2048), primary_key=True)
 
+class WebsiteAlert(Base):
+    __tablename__ = 'job_scout_website_alerts'
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String(64), nullable=False, index=True)
+    link = Column(String(2048), nullable=False)
+    title = Column(String(200), nullable=False)
+    company = Column(String(200), default='', nullable=False)
+    location = Column(String(200), default='', nullable=False)
+    source = Column(String(100), default='', nullable=False)
+    description = Column(Text, default='', nullable=False)
+    shared_terms = Column(Text, default='[]', nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 Base.metadata.create_all(engine)
 # Supabase exposes public-schema tables through its data API. Without policies,
 # RLS denies access to anonymous and authenticated data-API roles.
@@ -49,6 +61,7 @@ if engine.dialect.name == 'postgresql':
     with engine.begin() as connection:
         connection.execute(text('ALTER TABLE job_scout_profiles ENABLE ROW LEVEL SECURITY'))
         connection.execute(text('ALTER TABLE job_scout_alerted_jobs ENABLE ROW LEVEL SECURITY'))
+        connection.execute(text('ALTER TABLE job_scout_website_alerts ENABLE ROW LEVEL SECURITY'))
 
 class Credentials(BaseModel):
     email: str = Field(min_length=3, max_length=320)
@@ -107,6 +120,7 @@ def save_profile(payload, user):
         for name in ('resume', 'role', 'location', 'alerts_enabled'):
             setattr(profile, name, getattr(payload, name))
     return read_profile(user)
+
 
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import hmac
 import threading
+import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from agent.llm.gemini_client import GeminiClient
 from jobs.scout_scraper import ScoutScraper
-from backend.accounts import Credentials, ProfileInput, auth_request, current_user, read_profile, save_profile
+from backend.accounts import Credentials, ProfileInput, Session, WebsiteAlert, auth_request, current_user, read_profile, save_profile
 
 app = FastAPI(title="Job Scout API")
 origins = [origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000").split(",") if origin.strip()]
@@ -70,6 +71,11 @@ def get_profile(user=Depends(current_user)):
 def update_profile(payload: ProfileInput, user=Depends(current_user)):
     return save_profile(payload, user)
 
+@app.get('/api/alerts')
+def list_alerts(user=Depends(current_user)):
+    with Session() as db:
+        alerts = db.query(WebsiteAlert).filter_by(user_id=user['id']).order_by(WebsiteAlert.created_at.desc()).limit(100).all()
+        return {'alerts': [{'title': a.title, 'company': a.company, 'location': a.location, 'source': a.source, 'description': a.description, 'link': a.link, 'shared_terms': json.loads(a.shared_terms), 'created_at': a.created_at.isoformat() + 'Z'} for a in alerts]}
 @app.get('/api/health')
 def health():
     return {"status": "ok"}
@@ -148,5 +154,6 @@ def tailor(payload: Tailor, user=Depends(current_user)):
     return result
 
 app.mount('/', StaticFiles(directory=str(Path(__file__).resolve().parent.parent / 'frontend'), html=True), name='frontend')
+
 
 

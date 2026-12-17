@@ -9,12 +9,28 @@ async function loadProfile() {
   const profile = await response.json();
   $('auth-form').hidden = true; $('signed-in').hidden = false; $('account-email').textContent = 'Signed in as ' + profile.email;
   $('resume').value = profile.resume; $('role').value = profile.role; $('location').value = profile.location; $('alerts').checked = profile.alerts_enabled;
+  $('alerts-section').hidden = false;
+  await loadAlerts().catch(error => { $('alerts-status').textContent = error.message; });
 }
 $('signup').onclick = () => run($('signup'), $('account-status'), async () => { const data = await api('/api/account/signup', {email:$('email').value, password:$('password').value}); $('account-status').textContent = data.message; });
 $('login').onclick = () => run($('login'), $('account-status'), async () => { const data = await api('/api/account/login', {email:$('email').value, password:$('password').value}); token = data.access_token; sessionStorage.setItem('job_scout_token', token); await loadProfile(); $('password').value = ''; $('account-status').textContent = 'Signed in.'; });
-$('logout').onclick = () => { sessionStorage.removeItem('job_scout_token'); token = ''; $('auth-form').hidden = false; $('signed-in').hidden = true; $('resume').value = ''; $('role').value = ''; $('account-status').textContent = 'Signed out.'; };
+$('logout').onclick = () => { sessionStorage.removeItem('job_scout_token'); token = ''; $('auth-form').hidden = false; $('signed-in').hidden = true; $('alerts-section').hidden = true; $('alerts-list').replaceChildren(); $('resume').value = ''; $('role').value = ''; $('account-status').textContent = 'Signed out.'; };
 $('save-profile').onclick = () => run($('save-profile'), $('account-status'), async () => { await api('/api/account/profile', {resume:$('resume').value, role:$('role').value, location:$('location').value, alerts_enabled:$('alerts').checked}); $('account-status').textContent = 'Profile and preferences saved.'; });
 if (token) loadProfile().catch(() => { sessionStorage.removeItem('job_scout_token'); token = ''; $('account-status').textContent = 'Your session expired. Please sign in again.'; });
+async function loadAlerts() {
+  const response = await fetch(API_BASE + '/api/alerts', {headers:{Authorization:'Bearer ' + token}});
+  if (!response.ok) throw Error('Could not load daily matches.');
+  const data = await response.json();
+  const container = $('alerts-list'); container.replaceChildren();
+  if (!data.alerts.length) { container.className = 'empty'; container.append(el('h3','No daily matches yet.'), el('p','Enable daily matches and save your profile. Check back after the next search.')); return; }
+  container.className = 'job-list';
+  data.alerts.forEach(job => {
+    const card = el('article', '', 'job'); card.append(el('div', job.source || 'Job source', 'source'), el('h3',job.title || 'Untitled role'), el('p',[job.company,job.location].filter(Boolean).join(' · ')), el('p',job.shared_terms.length ? 'Shared resume terms: ' + job.shared_terms.join(', ') : 'Review the listing for relevance.'));
+    if (/^https?:\/\//i.test(job.link)) { const link = el('a','View job ↗'); link.href = job.link; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link); }
+    const button = el('button','Tailor resume ↗'); button.onclick = () => { jobs.push(job); tailor(jobs.length - 1, button); }; card.append(button); container.append(card);
+  });
+}
+$('refresh-alerts').onclick = () => run($('refresh-alerts'), $('alerts-status'), loadAlerts);
 async function api(path, body, raw = false) {
   let response;
   try { response = await fetch(API_BASE + path, {method:'POST', headers:{'Content-Type':raw ? 'application/pdf' : 'application/json', ...(token ? {Authorization:'Bearer ' + token} : {})}, body:raw ? body : JSON.stringify(body)}); }
@@ -63,6 +79,7 @@ function tailor(index, button) {
   });
 }
 $('download').onclick = () => { const url = URL.createObjectURL(new Blob([$('tailored').value], {type:'text/plain;charset=utf-8'})); const a = document.createElement('a'); a.href=url; a.download='job-scout-resume.txt'; a.click(); URL.revokeObjectURL(url); };
+
 
 
 
