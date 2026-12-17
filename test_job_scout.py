@@ -101,9 +101,9 @@ def test_match_filters_unrelated_roles_and_geographic_restrictions():
     job = {'title': 'Python Developer Intern', 'description': 'Python and SQL', 'location': 'Remote (Worldwide)'}
     assert match(job, resume, 'Intern', 'India')[1] == ['python', 'sql']
     assert match({**job, 'title': 'Sales Intern', 'description': 'Sales and marketing'}, resume, 'Intern', 'India') is None
-    assert match({**job, 'title': 'Senior Python Developer'}, resume, 'Intern', 'India') is None
+    assert match(job, resume, 'Intern', 'India')[0] > match({**job, 'title': 'Senior Python Developer'}, resume, 'Intern', 'India')[0]
     assert match({**job, 'location': 'Remote (USA)'}, resume, 'Intern', 'India') is None
-    assert match(job, resume, 'Data Analyst', 'India') is None
+    assert match(job, resume, 'Data Analyst', 'India') is not None
 
 
 def test_unstop_rejects_mismatched_or_missing_links():
@@ -119,3 +119,43 @@ def test_unstop_rejects_mismatched_or_missing_links():
         jobs, status = ScoutScraper()._scrape_unstop('intern', 'India')
     assert status == 'OK'
     assert [job['link'] for job in jobs] == ['https://unstop.com/jobs/python-developer-example-456']
+
+
+def test_ai_ranking_uses_skills_only_and_falls_back_on_invalid_output():
+    resume = 'Python SQL machine learning experience, private-email@example.com'
+    postings = [
+        {'title': 'Python Intern', 'company': 'A', 'location': 'India', 'description': 'Python', 'link': 'https://example.com/a', 'source': 'test'},
+        {'title': 'SQL Intern', 'company': 'B', 'location': 'India', 'description': 'SQL', 'link': 'https://example.com/b', 'source': 'test'},
+    ]
+    class LLM:
+        model = True
+        def __init__(self, result): self.result = result
+        def ask_json(self, prompt, timeout):
+            assert 'private-email@example.com' not in prompt
+            assert timeout == 12
+            return self.result
+    with patch.object(website.ScoutScraper, '_scrape_remoteok', return_value=(postings, 'OK')), \
+         patch.object(website.ScoutScraper, '_scrape_remotive', return_value=([], 'OK')), \
+         patch.object(website.ScoutScraper, '_scrape_linkedin', return_value=([], 'OK')), \
+         patch.object(website.ScoutScraper, '_scrape_internshala', return_value=([], 'OK')), \
+         patch.object(website.ScoutScraper, '_scrape_unstop', return_value=([], 'OK')), \
+         patch.object(website.ScoutScraper, '_scrape_indeed', return_value=([], 'OK')), \
+         patch.object(website, 'fetch_company_jobs', return_value=([], 'OK')):
+        payload = website.Search(text=resume, role='Intern', location='India')
+        with patch.object(website, 'GeminiClient', return_value=LLM({'scores': [{'id': 0, 'score': 1}, {'id': 1, 'score': 99}]})):
+            result = website.search(payload, user=USER)
+            assert result['ranking_method'] == 'AI-assisted'
+            assert result['jobs'][0]['link'] == 'https://example.com/b'
+        with patch.object(website, 'GeminiClient', return_value=LLM({'scores': [{'id': 999, 'score': 100}]})):
+            assert website.search(payload, user=USER)['ranking_method'] == 'skills'
+
+
+def test_company_feed_uses_posting_urls_and_reports_failures():
+    from jobs import company_boards
+    class Response:
+        def raise_for_status(self): pass
+        def json(self): return {'jobs': [{'title': 'Junior Engineer', 'absolute_url': 'https://job-boards.greenhouse.io/example/jobs/123', 'location': {'name': 'India'}}, {'title': 'Fake', 'absolute_url': 'https://bad.example/job'}]}
+    with patch.dict(company_boards.BOARDS, {'Example': 'example'}, clear=True), patch.object(company_boards.requests, 'get', return_value=Response()):
+        jobs, status = company_boards.fetch_company_jobs()
+    assert status == 'OK' and len(jobs) == 1
+    assert jobs[0]['link'] == 'https://job-boards.greenhouse.io/example/jobs/123'

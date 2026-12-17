@@ -22,14 +22,16 @@ def match(job, resume, role, location):
     role_words = set(re.findall(r'[a-z0-9]+', role.lower())) - GENERIC
     title_words = set(re.findall(r'[a-z0-9]+', title))
     wants_intern = bool(re.search(r'\bintern(?:ship|ships)?\b', role.lower()))
-    if wants_intern and not re.search(r'\bintern(?:ship)?\b', title):
-        return None
-    if role_words and not role_words.intersection(title_words):
-        return None
-    if not role_words and not terms:
+    role_hits = role_words.intersection(title_words)
+    if not role_hits and not terms:
         return None
     loc = clean(job['location'])
     if location.strip().lower() == 'india' and re.search(r'\b(usa|united states|canada|europe|emea|germany|latam|americas)\b', loc) and not re.search(r'\b(india|worldwide|anywhere|global)\b', loc):
         return None
-    score = 10 * len(role_words.intersection(title_words)) + 3 * sum(contains(title, term) for term in terms) + len(terms)
+    score = 10 * len(role_hits) + 3 * sum(contains(title, term) for term in terms) + len(terms)
+    if wants_intern:
+        if re.search(r'\b(intern(?:ship)?|fresher|graduate|entry.level|trainee|junior)\b', title):
+            score += 12
+        if re.search(r'\b(senior|lead|principal|director|staff|manager)\b', title):
+            score -= 15
     return score, terms[:8]

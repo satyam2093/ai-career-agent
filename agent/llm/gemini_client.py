@@ -20,21 +20,21 @@ class GeminiClient:
         else:
             self.model = None
 
-    def ask(self, prompt: str) -> Optional[str]:
+    def ask(self, prompt: str, timeout: Optional[float] = None) -> Optional[str]:
         if not prompt:
             return None
         if self.model is None:
             return "Gemini is not configured."
         try:
-            response = self.model.generate_content(prompt)
+            response = self.model.generate_content(prompt, request_options={'timeout': timeout}) if timeout else self.model.generate_content(prompt)
             return getattr(response, "text", None) or ""
         except Exception as exc:
             logger.exception("Gemini API request failed: %s", exc)
             return None
 
-    def ask_json(self, prompt: str) -> Optional[Any]:
+    def ask_json(self, prompt: str, timeout: Optional[float] = None) -> Optional[Any]:
         prompt = f"{prompt}\n\nReturn ONLY valid JSON. Do not use markdown or code fences."
-        text = self.ask(prompt)
+        text = self.ask(prompt, timeout=timeout) if timeout else self.ask(prompt)
         if not text:
             return None
         
