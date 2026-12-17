@@ -177,6 +177,33 @@ def test_remote_india_verification_uses_posting_content_and_fails_closed():
     assert india_location({**job, 'description': 'Applicants in India are not eligible'}) == 'outside'
 
 
+def test_structured_remote_applicant_location_is_scoped_and_conflicts_win():
+    import json
+    from backend.matching import india_location
+    job = {'title': 'Data Science', 'location': 'Work from home', 'description': 'Data Science',
+           'link': 'https://internshala.com/internship/detail/data-science-example'}
+    class Response:
+        status_code = 200
+        def __init__(self, posting, criteria='Candidates available to work remotely.'):
+            self.posting, self.criteria = posting, criteria
+        def iter_content(self, _):
+            data = json.dumps(self.posting)
+            yield (f'<script type="application/ld+json">{data}</script><div class="internship_details"><div class="who_can_apply">{self.criteria}</div></div>').encode()
+    posting = {'@type': 'JobPosting', 'title': 'Data Science Internship',
+               'applicantLocationRequirements': [{'@type': 'Country', 'name': 'IN'}, {'@type': 'Country', 'name': 'Canada'}]}
+    with patch.object(website.requests, 'get', return_value=Response(posting)):
+        result = website._verify_remote_india(job)
+    assert india_location(result) == 'confirmed'
+    assert 'structured applicant-location' in result['location_evidence']
+    with patch.object(website.requests, 'get', return_value=Response(posting, 'Applicants in India are not eligible.')):
+        assert india_location(website._verify_remote_india(job)) == 'outside'
+    for wrong in ({**posting, 'title': 'Marketing Internship'},
+                  {'@type': 'JobPosting', 'title': 'Data Science Internship', 'jobLocation': {'addressCountry': 'IN'}},
+                  {**posting, 'applicantLocationRequirements': {'@type': 'Country', 'name': 'Canada'}}):
+        with patch.object(website.requests, 'get', return_value=Response(wrong)):
+            assert india_location(website._verify_remote_india(job)) == 'unverified'
+
+
 def test_internship_tier_remains_ahead_of_senior_roles():
     from backend.matching import internship_tier
     assert internship_tier({'title': 'Software Engineer Intern'}, 'Intern') > internship_tier({'title': 'Senior Python Engineer'}, 'Intern')

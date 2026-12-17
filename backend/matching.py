@@ -30,6 +30,10 @@ def india_location(job):
         return 'outside'
     if re.search(r'\b' + FOREIGN_PLACES + r'\b', loc + ' ' + title) and not INDIA_PLACES.search(loc):
         return 'outside'
+    # This value is derived only from the posting's explicit applicant-location
+    # field by the trusted-source parser, not from a company's office address.
+    if job.get('applicant_location_scope') == 'india':
+        return 'confirmed'
     eligibility = clean(job.get('eligibility_text', '')) or description
     if re.search(r'\b(?:applicants?|candidates?|residents?)\s+(?:who\s+are\s+)?(?:based|located|residing)\s+in\s+india\b|\b(?:applicants?|candidates?|residents?)\s+(?:from|in)\s+india\s+(?:are\s+)?(?:eligible|may apply|can apply)\b|\b(?:open to|hiring in|eligible locations?\s*:)\s+india\b|\b(?:india|indian)\s+(?:based\s+)?(?:applicants?|candidates?|residents?)\s+(?:are\s+)?(?:eligible|may apply|can apply)\b', eligibility):
         return 'confirmed'

@@ -41,6 +41,37 @@ class Tailor(Resume):
 
 _alert_lock = threading.Lock()
 
+def _structured_india_scope(soup, job):
+    """Read a matching JobPosting's applicantLocationRequirements, not jobLocation."""
+    postings = []
+    def collect(value):
+        if isinstance(value, list):
+            for item in value:
+                collect(item)
+        elif isinstance(value, dict):
+            kind = value.get('@type', '')
+            if kind == 'JobPosting' or isinstance(kind, list) and 'JobPosting' in kind:
+                postings.append(value)
+            if '@graph' in value:
+                collect(value['@graph'])
+    for script in soup.select('script[type="application/ld+json"]'):
+        try:
+            collect(json.loads(script.string or script.get_text()))
+        except (ValueError, TypeError):
+            continue
+    if len(postings) != 1:
+        return False
+    posting = postings[0]
+    title = clean(job.get('title', '')).strip()
+    if not title or title not in clean(posting.get('title', '')):
+        return False
+    requirements = posting.get('applicantLocationRequirements')
+    requirements = requirements if isinstance(requirements, list) else [requirements]
+    return any(isinstance(place, dict) and place.get('@type') == 'Country'
+               and isinstance(place.get('name'), str)
+               and place['name'].strip().lower() in {'in', 'india', 'republic of india'}
+               for place in requirements)
+
 def _verify_remote_india(job):
     """Read eligibility text only from a known posting host; never infer it from the site."""
     link = urlparse(job.get('link', ''))
@@ -63,8 +94,14 @@ def _verify_remote_india(job):
             text = details.get_text(' ', strip=True)[:16000]
             criteria = details.select_one('.who_can_apply')
             eligibility = criteria.get_text(' ', strip=True)[:1200] if criteria else ''
-            return {**job, 'description': (job['description'] + ' ' + text)[:20000],
-                    'eligibility_text': eligibility}
+            updated = {**job, 'description': (job['description'] + ' ' + text)[:20000],
+                       'eligibility_text': eligibility}
+            if _structured_india_scope(soup, job):
+                updated['applicant_location_scope'] = 'india'
+                updated['location_evidence'] = 'The listing’s structured applicant-location field includes India.'
+                # Alerts persist the description rather than the transient evidence field.
+                updated['description'] = (updated['description'][:19900] + ' Eligible locations: India.')
+            return updated
     except requests.RequestException:
         pass
     return job
