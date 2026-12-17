@@ -15,8 +15,8 @@ from pydantic import BaseModel, Field
 
 from agent.llm.gemini_client import GeminiClient
 from jobs.scout_scraper import ScoutScraper
-from backend.accounts import Credentials, ProfileInput, Session, WebsiteAlert, auth_request, current_user, read_profile, save_profile
-from backend.matching import match, clean, contains, SKILLS
+from backend.accounts import Credentials, Profile, ProfileInput, Session, WebsiteAlert, auth_request, current_user, read_profile, save_profile
+from backend.matching import match, clean, contains, india_eligible, internship_tier, SKILLS
 from jobs.company_boards import fetch_company_jobs
 from urllib.parse import urlencode
 
@@ -78,7 +78,11 @@ def update_profile(payload: ProfileInput, user=Depends(current_user)):
 def list_alerts(user=Depends(current_user)):
     with Session() as db:
         alerts = db.query(WebsiteAlert).filter_by(user_id=user['id']).order_by(WebsiteAlert.created_at.desc()).limit(100).all()
-        return {'alerts': [{'title': a.title, 'company': a.company, 'location': a.location, 'source': a.source, 'description': a.description, 'link': a.link, 'shared_terms': json.loads(a.shared_terms), 'created_at': a.created_at.isoformat() + 'Z'} for a in alerts]}
+        profile = db.get(Profile, user['id'])
+        result = [{'title': a.title, 'company': a.company, 'location': a.location, 'source': a.source, 'description': a.description, 'link': a.link, 'shared_terms': json.loads(a.shared_terms), 'created_at': a.created_at.isoformat() + 'Z'} for a in alerts]
+        if profile and profile.location.strip().lower() == 'india':
+            result = [job for job in result if india_eligible(job)]
+        return {'alerts': result}
 @app.get('/api/health')
 def health():
     return {"status": "ok"}
@@ -143,7 +147,7 @@ def search(payload: Search, user=Depends(current_user)):
         if result is not None:
             score, job['shared_terms'] = result
             ranked.append((score, job))
-    ranked.sort(key=lambda item: item[0], reverse=True)
+    ranked.sort(key=lambda item: (internship_tier(item[1], payload.role), item[0]), reverse=True)
     # Limit the Gemini request and share only skills, not contact details or the resume.
     candidates = [job for _, job in ranked[:30]]
     ranking_method = 'skills'
@@ -165,7 +169,7 @@ def search(payload: Search, user=Depends(current_user)):
                     if isinstance(item, dict) and type(item.get('id')) is int and type(item.get('score')) is int and 0 <= item['id'] < len(candidates) and 0 <= item['score'] <= 100:
                         scores[item['id']] = item['score']
             if len(scores) == len(candidates):
-                candidates = [job for _, job in sorted(enumerate(candidates), key=lambda entry: scores[entry[0]], reverse=True)]
+                candidates = [job for _, job in sorted(enumerate(candidates), key=lambda entry: (internship_tier(entry[1], payload.role), scores[entry[0]]), reverse=True)]
                 ranking_method = 'AI-assisted'
         except Exception:
             pass

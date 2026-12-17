@@ -89,7 +89,7 @@ class ScoutScraper:
                         jobs.append({
                             "title": item.get("position", "Unknown"),
                             "company": item.get("company", "Unknown"),
-                            "location": "Remote",
+                            "location": item.get("location") or "Location unspecified",
                             "salary": "Not specified",
                             "link": item.get("url", f"https://remoteok.com/remote-jobs/{item.get('id', '')}"),
                             "description": item.get("description", ""),
@@ -307,7 +307,7 @@ class ScoutScraper:
                         seen_links.add(link)
                         
                         loc_elem = card.find('div', class_='locations') or card.find('a', class_='location_link')
-                        loc = loc_elem.get_text().strip() if loc_elem else ("Remote" if "work-from-home" in url else location)
+                        loc = loc_elem.get_text().strip() if loc_elem else "Location unspecified"
                         
                         stipend_elem = card.find('span', class_='stipend') or card.find('span', class_='salary')
                         stipend = stipend_elem.get_text().strip() if stipend_elem else "Not specified"
@@ -364,7 +364,7 @@ class ScoutScraper:
                     title = title_elem.get_text().strip()
                     company = company_elem.get_text().strip()
                     link = link_elem['href'].split('?')[0]
-                    loc = loc_elem.get_text().strip() if loc_elem else location
+                    loc = loc_elem.get_text().strip() if loc_elem else "Location unspecified"
                     
                     jobs.append({
                         "title": title,
@@ -409,7 +409,7 @@ class ScoutScraper:
                         continue
                     link = f"https://unstop.com/{pub_url}"
                     
-                    region = item.get("region") or "India"
+                    region = item.get("region") or "Location unspecified"
                     if region == "online":
                         region = "Remote"
                     

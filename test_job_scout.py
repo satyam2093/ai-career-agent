@@ -106,6 +106,31 @@ def test_match_filters_unrelated_roles_and_geographic_restrictions():
     assert match(job, resume, 'Data Analyst', 'India') is not None
 
 
+@pytest.mark.parametrize('location,description,expected', [
+    ('In-Office', 'Available locations: Lisbon, Portugal', False),
+    ('In-Office', 'Location not specified', False),
+    ('Remote', 'Python role', False),
+    ('Austin, TX', 'Python role', False),
+    ('Bengaluru, India', 'Python role', True),
+    ('Remote (Worldwide)', 'Work from anywhere', True),
+    ('Remote (Worldwide)', 'Applicants must be located in the United States', False),
+])
+def test_india_location_requires_evidence(location, description, expected):
+    from backend.matching import india_eligible
+    assert india_eligible({'title': 'Python Intern', 'location': location, 'description': description}) is expected
+
+
+def test_company_name_is_not_counted_as_a_resume_skill():
+    job = {'title': 'Finance & Accounting Internship', 'company': 'Optimus Analytics', 'description': 'Finance internship at Optimus Analytics', 'location': 'Kolkata, India'}
+    assert match(job, 'Python, analytics and SQL experience in software development', 'Intern', 'India') is None
+
+
+def test_internship_tier_remains_ahead_of_senior_roles():
+    from backend.matching import internship_tier
+    assert internship_tier({'title': 'Software Engineer Intern'}, 'Intern') > internship_tier({'title': 'Senior Python Engineer'}, 'Intern')
+    assert internship_tier({'title': 'Graduate Engineer Trainee'}, 'Intern') > internship_tier({'title': 'Python Developer'}, 'Intern')
+
+
 def test_unstop_rejects_mismatched_or_missing_links():
     class Response:
         status_code = 200
