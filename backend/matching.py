@@ -28,12 +28,13 @@ def india_location(job):
     restriction = r'\b(?:must|only|eligible|based|located|residing|resident|hiring|office|locations?)\b.{0,55}\b' + FOREIGN_PLACES + r'\b'
     if re.search(restriction, description):
         return 'outside'
-    if re.search(r'\b(?:only|must|eligible|applicants?|candidates?|residing|based|located|hiring)\b.{0,65}\b(?:india|indian)\b', description) or re.search(r'\b(?:india|indian)\b.{0,45}\b(?:only|eligible|applicants?|candidates?|residents?)\b', description):
+    if re.search(r'\b' + FOREIGN_PLACES + r'\b', loc + ' ' + title) and not INDIA_PLACES.search(loc):
+        return 'outside'
+    eligibility = clean(job.get('eligibility_text', '')) or description
+    if re.search(r'\b(?:applicants?|candidates?|residents?)\s+(?:who\s+are\s+)?(?:based|located|residing)\s+in\s+india\b|\b(?:applicants?|candidates?|residents?)\s+(?:from|in)\s+india\s+(?:are\s+)?(?:eligible|may apply|can apply)\b|\b(?:open to|hiring in|eligible locations?\s*:)\s+india\b|\b(?:india|indian)\s+(?:based\s+)?(?:applicants?|candidates?|residents?)\s+(?:are\s+)?(?:eligible|may apply|can apply)\b', eligibility):
         return 'confirmed'
     if INDIA_PLACES.search(loc):
         return 'confirmed'
-    if re.search(r'\b' + FOREIGN_PLACES + r'\b', loc + ' ' + title):
-        return 'outside'
     if re.search(r'\b(worldwide|anywhere in the world|global remote)\b', loc):
         return 'confirmed'
     return 'unverified'

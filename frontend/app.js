@@ -55,7 +55,7 @@ $('analyze').onclick = () => run($('analyze'), $('analysis'), async () => {
 });
 $('search').onclick = () => run($('search'), $('status'), async () => {
   const data = await api('/api/jobs/search', {text:$('resume').value, role:$('role').value, location:$('location').value}); jobs = data.jobs;
-  $('status').textContent = 'Ranking: ' + (data.ranking_method === 'AI-assisted' ? 'AI-assisted' : 'skills-based') + '. Source status: ' + Object.entries(data.sources).map(([name, status]) => name + ': ' + status).join(' · ');
+  $('status').textContent = 'Ranking: ' + (data.ranking_method === 'AI-assisted' ? 'AI-assisted' : 'skills-based') + (data.ranking_reason ? ' (' + data.ranking_reason + ')' : '') + '. Source status: ' + Object.entries(data.sources).map(([name, status]) => name + ': ' + status).join(' · ');
   Object.entries(data.search_links || {}).forEach(([name, url]) => {
     if (data.sources[name] === 'Unavailable; search directly') {
       const link = el('a', ' Search ' + name + ' ↗'); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; $('status').append(link);
@@ -71,6 +71,8 @@ function renderJobs() {
   jobs.forEach((job, index) => {
     const card = el('article', '', 'job'); card.append(el('div',job.source || 'Job source','source'), el('h3',job.title || 'Untitled role'), el('p',[job.company, job.location].filter(Boolean).join(' · ')), el('p',job.shared_terms.length ? 'Shared resume terms: ' + job.shared_terms.join(', ') : 'Review the listing for relevance.'));
     if (job.location_status === 'unverified') card.append(el('p', 'Location unverified — check whether applicants in India are eligible.'));
+    if (job.location_status === 'confirmed' && /remote|work from home|wfh/i.test(job.location)) card.append(el('p', 'India location supported by the listing. Check all other eligibility requirements.'));
+    if (job.eligibility_text) card.append(el('p', 'Listing’s applicant criteria: ' + job.eligibility_text));
     const link = el('a','View job ↗'); link.href = job.link; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link);
     const button = el('button','Tailor resume ↗'); button.onclick = () => tailor(index, button); card.append(button); container.append(card);
   });

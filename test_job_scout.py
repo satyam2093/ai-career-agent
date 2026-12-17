@@ -128,6 +128,9 @@ def test_location_classification_distinguishes_remote_unknown_and_foreign():
     assert india_location({**job, 'description': '&lt;h3&gt;Available Locations&lt;/h3&gt; Lisbon, Portugal'}) == 'outside'
     assert india_location({**job, 'title': 'Python Intern - London, UK'}) == 'outside'
     assert india_location({**job, 'location': 'Worldwide', 'description': 'Applicants must be located in the United States'}) == 'outside'
+    assert india_location({**job, 'company': 'Pledge India Foundation', 'description': 'Join Pledge India Foundation. Candidates can apply today.'}) == 'unverified'
+    assert india_location({**job, 'description': 'Applicants from India can apply.'}) == 'confirmed'
+    assert india_location({**job, 'description': 'Applicants from India can apply.', 'location': 'Remote (USA)'}) == 'outside'
 
 
 def test_unverified_alerts_are_shown_with_location_warning():
@@ -160,10 +163,11 @@ def test_remote_india_verification_uses_posting_content_and_fails_closed():
     class Response:
         status_code = 200
         def iter_content(self, _):
-            yield b'<div class="internship_details">Candidates based in India are eligible.</div><footer>Only applicants in USA</footer>'
+            yield b'<div class="internship_details"><div class="who_can_apply">Candidates based in India are eligible.</div></div><footer>Only applicants in USA</footer>'
     with patch.object(website.requests, 'get', return_value=Response()) as get:
         enriched = website._verify_remote_india(job)
         assert india_location(enriched) == 'confirmed'
+        assert 'Candidates based in India' in enriched['eligibility_text']
         assert 'USA' not in enriched['description']
         assert get.call_args.kwargs['allow_redirects'] is False
         assert website._verify_remote_india({**job, 'link': 'https://internshala.com.evil.example/internship/detail/example'})['description'] == 'Python'
@@ -206,7 +210,7 @@ def test_ai_ranking_uses_skills_only_and_falls_back_on_invalid_output():
         def __init__(self, result): self.result = result
         def ask_json(self, prompt, timeout):
             assert 'private-email@example.com' not in prompt
-            assert timeout == 12
+            assert timeout == 25
             return self.result
     with patch.object(website.ScoutScraper, '_scrape_remoteok', return_value=(postings, 'OK')), \
          patch.object(website.ScoutScraper, '_scrape_remotive', return_value=([], 'OK')), \

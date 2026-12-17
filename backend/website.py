@@ -61,7 +61,10 @@ def _verify_remote_india(job):
         details = soup.select_one('#internship_details, .internship_details, .internship_details_container')
         if details:
             text = details.get_text(' ', strip=True)[:16000]
-            return {**job, 'description': (job['description'] + ' ' + text)[:20000]}
+            criteria = details.select_one('.who_can_apply')
+            eligibility = criteria.get_text(' ', strip=True)[:1200] if criteria else ''
+            return {**job, 'description': (job['description'] + ' ' + text)[:20000],
+                    'eligibility_text': eligibility}
     except requests.RequestException:
         pass
     return job
@@ -201,6 +204,7 @@ def search(payload: Search, user=Depends(current_user)):
     # Limit the Gemini request and share only skills, not contact details or the resume.
     candidates = [job for _, job in ranked[:30]]
     ranking_method = 'skills'
+    ranking_reason = ''
     if candidates:
         skills = [skill for skill in SKILLS if contains(clean(payload.text), skill)]
         batch = [{'id': i, 'title': job['title'], 'location': job['location'],
@@ -212,7 +216,11 @@ def search(payload: Search, user=Depends(current_user)):
                       {'role': payload.role, 'location': payload.location, 'skills': skills, 'jobs': batch}))
         try:
             llm = GeminiClient()
-            result = llm.ask_json(prompt, timeout=12) if llm.model is not None else None
+            result = llm.ask_json(prompt, timeout=25) if llm.model is not None else None
+            if llm.model is None:
+                ranking_reason = 'AI ranking is not configured.'
+            elif result is None:
+                ranking_reason = 'AI ranking did not respond in time or was unavailable.'
             scores = {}
             if isinstance(result, dict) and isinstance(result.get('scores'), list):
                 for item in result['scores']:
@@ -221,8 +229,11 @@ def search(payload: Search, user=Depends(current_user)):
             if len(scores) == len(candidates):
                 candidates = [job for _, job in sorted(enumerate(candidates), key=lambda entry: (priority(entry[1]), scores[entry[0]]), reverse=True)]
                 ranking_method = 'AI-assisted'
+                ranking_reason = ''
+            elif result is not None:
+                ranking_reason = 'AI ranking returned an incomplete response.'
         except Exception:
-            pass
+            ranking_reason = 'AI ranking was temporarily unavailable.'
     jobs = candidates + [job for _, job in ranked[30:50]]
     search_links = {
         'LinkedIn': 'https://www.linkedin.com/jobs/search/?' + urlencode({'keywords': payload.role, 'location': payload.location}),
@@ -231,7 +242,7 @@ def search(payload: Search, user=Depends(current_user)):
     for name in search_links:
         if statuses.get(name, '').startswith(('HTTP 403', 'HTTP 429')):
             statuses[name] = 'Unavailable; search directly'
-    return {"jobs": jobs, "sources": statuses, 'search_links': search_links, 'ranking_method': ranking_method}
+    return {"jobs": jobs, "sources": statuses, 'search_links': search_links, 'ranking_method': ranking_method, 'ranking_reason': ranking_reason}
 
 @app.post('/api/resume/tailor')
 def tailor(payload: Tailor, user=Depends(current_user)):
