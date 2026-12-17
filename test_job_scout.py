@@ -62,3 +62,9 @@ def test_alert_sends_once_and_honours_opt_out():
 
 
 
+
+
+def test_database_password_is_not_parsed_as_part_of_host():
+    url = accounts.connection_url('postgresql://user@db.example:5432/postgres?sslmode=require', 'p@ss:#/word')
+    assert url.host == 'db.example'
+    assert url.password == 'p@ss:#/word'

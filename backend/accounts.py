@@ -11,13 +11,19 @@ from fastapi import Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import Boolean, Column, String, Text, create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.engine import make_url
 
 url = os.getenv('SUPABASE_URL', '').rstrip('/')
 key = os.getenv('SUPABASE_ANON_KEY', '')
 database_url = os.getenv('JOB_SCOUT_DATABASE_URL', 'sqlite:///./job_scout.db')
 if database_url.startswith('postgres://'):
     database_url = 'postgresql://' + database_url[len('postgres://'):]
-engine = create_engine(database_url, connect_args={'check_same_thread': False} if database_url.startswith('sqlite') else {}, pool_pre_ping=True)
+def connection_url(url_value, password):
+    parsed = make_url(url_value)
+    return parsed.set(password=password) if password and parsed.drivername.startswith('postgresql') else parsed
+
+database_url = connection_url(database_url, os.getenv('JOB_SCOUT_DATABASE_PASSWORD'))
+engine = create_engine(database_url, connect_args={'check_same_thread': False} if database_url.drivername.startswith('sqlite') else {}, pool_pre_ping=True)
 Session = sessionmaker(bind=engine, expire_on_commit=False)
 Base = declarative_base()
 
@@ -101,5 +107,6 @@ def save_profile(payload, user):
         for name in ('resume', 'role', 'location', 'alerts_enabled'):
             setattr(profile, name, getattr(payload, name))
     return read_profile(user)
+
 
 
