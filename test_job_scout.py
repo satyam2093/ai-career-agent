@@ -166,13 +166,40 @@ def test_ats_review_is_explainable_and_preserves_resume_facts():
     assert response.status_code == 200
     data = response.json()
     assert data['score'] == sum(c['points'] for c in data['checks'] if c['passed'])
-    assert 'python' in data['matched_terms'] and 'java' in data['missing_terms']
+    assert 'Python' in data['matched_terms'] and 'Java' in data['missing_terms']
     assert '• Built a Python application.' in data['formatted_resume']
     assert 'Java' not in data['formatted_resume']
     assert 'Built a Python application.' in data['formatted_resume']
     website.app.dependency_overrides.clear()
     with patch.object(accounts, 'url', 'https://example.com'), patch.object(accounts, 'key', 'test'):
         assert client.post('/api/resume/ats', json={'text': resume}).status_code == 401
+
+
+def test_ats_job_matching_distinguishes_mentions_from_unrelated_words():
+    from backend.ats import review_resume
+    resume = ('Candidate\nSkills\nPython, SQL, Git, Jupyter, pandas\n'
+              'Projects\nBMW Sales Analytics — SQL, Excel, Jupyter\n'
+              'Experience\nLearnt React in training.\n'
+              'No experience with BigQuery.\nInterests\nPrompt Engineering')
+    description = ('SQL, Python, Git, Jupyter, React, BigQuery, dbt, Airflow, data analysis, '
+                   'software engineering and prompt engineering')
+    result = review_resume(resume, description)
+    assert {'Python', 'SQL', 'Git', 'Jupyter', 'React'} <= set(result['matched_terms'])
+    assert {'BigQuery', 'dbt', 'Airflow', 'Data analysis'} <= set(result['missing_terms'])
+    assert 'engineering' not in [s.lower() for s in result['matched_terms']]
+    assert 'software' not in [s.lower() for s in result['missing_terms']]
+    assert any('Sales Analytics' in line for line in result['related_evidence'])
+    react = next(item for item in result['skill_evidence'] if item['skill'] == 'React')
+    assert 'Learnt React' in react['resume_evidence'][0]
+    assert any('only if' in suggestion for suggestion in result['suggestions'])
+    assert result['formatted_resume'].find('No experience with BigQuery.') >= 0
+
+
+def test_ats_aliases_do_not_confuse_github_with_git_or_javascript_with_java():
+    from backend.ats import review_resume
+    result = review_resume('Candidate has GitHub and JavaScript experience only.', 'Git, Java, GitHub, JavaScript')
+    assert set(result['matched_terms']) == {'GitHub', 'JavaScript'}
+    assert set(result['missing_terms']) == {'Git', 'Java'}
 
 
 def test_website_alerts_are_private_deduplicated_and_honour_opt_out():

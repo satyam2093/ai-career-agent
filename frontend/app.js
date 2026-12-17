@@ -69,9 +69,15 @@ $('ats-check').onclick = () => run($('ats-check'), $('ats-status'), async () => 
     keywords.append(el('strong', 'Job-description skill comparison'));
     if (!data.matched_terms.length && !data.missing_terms.length) keywords.append(el('p', 'No supported skill terms were recognized. Review the job requirements yourself.'));
     else {
-      keywords.append(el('p', 'Found in your resume: ' + (data.matched_terms.join(', ') || 'none identified')));
-      keywords.append(el('p', 'Not found: ' + (data.missing_terms.join(', ') || 'none identified')));
-      keywords.append(el('p', 'Only add a missing skill if you actually have it. This checks a limited list of skill terms.'));
+      keywords.append(el('p', 'Mentioned in both: ' + (data.matched_terms.join(', ') || 'none identified')));
+      keywords.append(el('p', 'Not found in your resume text: ' + (data.missing_terms.join(', ') || 'none identified')));
+      if (data.skill_evidence?.length) {
+        const details = el('details'); details.append(el('summary', 'See resume evidence for matches'));
+        const list = el('ul'); data.skill_evidence.forEach(item => list.append(el('li', item.skill + ': ' + item.resume_evidence.join(' / ')))); details.append(list); keywords.append(details);
+      }
+      if (data.related_evidence?.length) keywords.append(el('p', 'Related wording to review: ' + data.related_evidence.join(' / ')));
+      if (data.suggestions?.length) { const list = el('ul'); data.suggestions.forEach(suggestion => list.append(el('li', suggestion))); keywords.append(el('strong', 'Suggestions for this job'), list); }
+      keywords.append(el('p', 'Mentions do not establish proficiency. This checks a limited set of terms; it does not evaluate all requirements.'));
     }
   }
   $('ats-results').hidden = false;
