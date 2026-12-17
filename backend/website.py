@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from agent.llm.gemini_client import GeminiClient
-from jobs.scout_scraper import ScoutScraper
+from jobs.scout_scraper import ScoutScraper, internship_card_fields
 from backend.accounts import Credentials, Profile, ProfileInput, Session, WebsiteAlert, auth_request, current_user, read_profile, save_profile
 from backend.matching import match, clean, contains, india_eligible, india_location, internship_tier, SKILLS
 from jobs.company_boards import fetch_company_jobs
@@ -88,6 +88,9 @@ def _verify_remote_india(job):
             if len(body) > 1024 * 1024:
                 return job
         soup = BeautifulSoup(bytes(body), 'html.parser')
+        card = soup.select_one('.details_container .individual_internship')
+        if card:
+            job = {**job, **internship_card_fields(card)}
         # Avoid navigation, unrelated postings and footer text as eligibility evidence.
         details = soup.select_one('#internship_details, .internship_details, .internship_details_container')
         if details:
@@ -216,17 +219,15 @@ def search(payload: Search, user=Depends(current_user)):
                 if not link.startswith(('https://', 'http://')) or link in seen:
                     continue
                 seen.add(link)
-                jobs.append({k: str(job.get(k) or '')[:20000] for k in ('title', 'company', 'location', 'description', 'link', 'source')})
-    # Only fetch a limited number of plausible remote matches, in parallel. A failed
-    # check stays unverified; it is never treated as proof of India eligibility.
-    if payload.location.strip().lower() == 'india':
-        checks = [i for i, job in enumerate(jobs)
-                  if india_location(job) == 'unverified'
-                  and any(word in clean(job['location']) for word in ('remote', 'work from home', 'wfh'))
-                  and match(job, payload.text, payload.role, payload.location) is not None][:30]
-        with ThreadPoolExecutor(max_workers=6) as executor:
-            for i, verified in zip(checks, executor.map(_verify_remote_india, (jobs[i] for i in checks))):
-                jobs[i] = verified
+                jobs.append({k: str(job.get(k) or '')[:20000] for k in ('title', 'company', 'location', 'description', 'link', 'source', 'stipend', 'duration', 'deadline')})
+    # Enrich plausible Internshala internships with details; bounded and parallel.
+    checks = [i for i, job in enumerate(jobs)
+              if urlparse(job['link']).netloc in {'internshala.com', 'www.internshala.com'}
+              and urlparse(job['link']).path.startswith('/internship/detail/')
+              and match(job, payload.text, payload.role, payload.location) is not None][:30]
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        for i, verified in zip(checks, executor.map(_verify_remote_india, (jobs[i] for i in checks))):
+            jobs[i] = verified
     ranked = []
     for job in jobs:
         result = match(job, payload.text, payload.role, payload.location)

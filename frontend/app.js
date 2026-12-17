@@ -70,6 +70,7 @@ function renderJobs() {
   container.className = 'job-list';
   jobs.forEach((job, index) => {
     const card = el('article', '', 'job'); card.append(el('div',job.source || 'Job source','source'), el('h3',job.title || 'Untitled role'), el('p',[job.company, job.location].filter(Boolean).join(' · ')), el('p',job.shared_terms.length ? 'Shared resume terms: ' + job.shared_terms.join(', ') : 'Review the listing for relevance.'));
+    card.append(el('p', 'Stipend: ' + (job.stipend || 'Not specified') + ' · Duration: ' + (job.duration || 'Not specified') + ' · Apply by: ' + (job.deadline || 'Not specified')));
     if (job.location_status === 'unverified') card.append(el('p', 'Location unverified — check whether applicants in India are eligible.'));
     if (job.location_status === 'confirmed' && /remote|work from home|wfh/i.test(job.location)) card.append(el('p', 'India location supported by the listing. Check all other eligibility requirements.'));
     if (job.location_evidence) card.append(el('p', job.location_evidence));

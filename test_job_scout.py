@@ -177,6 +177,25 @@ def test_remote_india_verification_uses_posting_content_and_fails_closed():
     assert india_location({**job, 'description': 'Applicants in India are not eligible'}) == 'outside'
 
 
+def test_internship_detail_fields_are_scoped_to_posting_card():
+    job = {'title': 'Data Science', 'location': 'Work from home', 'description': 'Python',
+           'link': 'https://internshala.com/internship/detail/data-science-example'}
+    class Response:
+        status_code = 200
+        def iter_content(self, _):
+            yield b'''<div class="details_container"><div class="individual_internship">
+              <div class="other_detail_item"><div class="item_heading">Duration</div><div class="item_body">1 Month</div></div>
+              <div class="other_detail_item"><div class="item_heading">Stipend</div><div class="item_body"><span class="stipend">Unpaid</span></div></div>
+              <div class="other_detail_item"><div class="item_heading">Apply By</div><div class="item_body">16 Jan 2027</div></div>
+              </div><div class="internship_details">Python</div></div>
+              <div class="individual_internship"><span class="stipend">5000</span></div>'''
+    with patch.object(website.requests, 'get', return_value=Response()):
+        enriched = website._verify_remote_india(job)
+    assert [enriched[k] for k in ('stipend', 'duration', 'deadline')] == ['Unpaid', '1 Month', '16 Jan 2027']
+    with patch.object(website.requests, 'get', side_effect=website.requests.RequestException):
+        assert not website._verify_remote_india(job).get('deadline')
+
+
 def test_structured_remote_applicant_location_is_scoped_and_conflicts_win():
     import json
     from backend.matching import india_location
@@ -269,7 +288,7 @@ def test_company_feed_uses_posting_urls_and_reports_failures():
 def test_search_expands_skills_and_marks_unverified_locations():
     jobs = [
         {'title': 'Python Intern', 'company': 'A', 'location': 'Remote', 'description': 'Python', 'link': 'https://example.com/remote', 'source': 'internshala'},
-        {'title': 'Python Intern', 'company': 'B', 'location': 'Bengaluru', 'description': 'Python', 'link': 'https://example.com/india', 'source': 'internshala'},
+        {'title': 'Python Intern', 'company': 'B', 'location': 'Bengaluru', 'description': 'Python', 'link': 'https://example.com/india', 'source': 'internshala', 'stipend': 'Unpaid', 'duration': '1 Month', 'deadline': '16 Jan 2027'},
         {'title': 'Python Intern - London, UK', 'company': 'C', 'location': 'Remote', 'description': 'Python', 'link': 'https://example.com/uk', 'source': 'internshala'},
     ]
     with patch.object(website.ScoutScraper, '_scrape_remoteok', return_value=([], 'OK')), \
@@ -284,3 +303,5 @@ def test_search_expands_skills_and_marks_unverified_locations():
         result = website.search(website.Search(text='Python and SQL experience with data science projects.', role='Intern', location='India'), user=USER)
     assert {call.args[0] for call in source.call_args_list} == {'Intern', 'python', 'data science'}
     assert [(job['link'], job['location_status']) for job in result['jobs']] == [('https://example.com/india', 'confirmed'), ('https://example.com/remote', 'unverified')]
+    assert [result['jobs'][0][field] for field in ('stipend', 'duration', 'deadline')] == ['Unpaid', '1 Month', '16 Jan 2027']
+    assert not result['jobs'][1]['stipend']

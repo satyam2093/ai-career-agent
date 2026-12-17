@@ -10,6 +10,23 @@ from typing import List, Dict, Any
 
 logger = logging.getLogger(__name__)
 
+def internship_card_fields(card):
+    """Extract labelled fields from one Internshala internship card."""
+    result = {}
+    labels = {'stipend': 'stipend', 'duration': 'duration', 'apply by': 'deadline'}
+    for item in card.select('.other_detail_item'):
+        heading, body = item.select_one('.item_heading'), item.select_one('.item_body')
+        if heading and body:
+            key = labels.get(' '.join(heading.stripped_strings).lower())
+            value = ' '.join(body.stripped_strings)
+            if key and value:
+                result[key] = value[:200]
+    if 'stipend' not in result:
+        stipend = card.select_one('.stipend')
+        if stipend:
+            result['stipend'] = ' '.join(stipend.stripped_strings)[:200]
+    return result
+
 class ScoutScraper:
     def __init__(self):
         self.headers = {
@@ -319,7 +336,8 @@ class ScoutScraper:
                             "salary": stipend,
                             "link": link,
                             "description": f"Internshala opportunity for freshers: {title} at {company}",
-                            "source": "internshala"
+                            "source": "internshala",
+                            **internship_card_fields(card)
                         })
                         if len(jobs) >= 30:
                             break
