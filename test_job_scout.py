@@ -155,6 +155,7 @@ def test_internship_tier_remains_ahead_of_senior_roles():
     from backend.matching import internship_tier
     assert internship_tier({'title': 'Software Engineer Intern'}, 'Intern') > internship_tier({'title': 'Senior Python Engineer'}, 'Intern')
     assert internship_tier({'title': 'Graduate Engineer Trainee'}, 'Intern') > internship_tier({'title': 'Python Developer'}, 'Intern')
+    assert internship_tier({'title': 'Internet of Things', 'link': 'https://internshala.com/internship/detail/iot'}, 'Intern') == internship_tier({'title': 'Graduate Engineer Trainee'}, 'Intern')
 
 
 def test_unstop_rejects_mismatched_or_missing_links():

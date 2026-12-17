@@ -41,7 +41,7 @@ def internship_tier(job, role):
     if not re.search(r'\bintern(?:ship|ships)?\b', role.lower()):
         return 0
     title = clean(job.get('title', ''))
-    early = bool(re.search(r'\b(intern(?:ship)?|fresher|graduate|entry.level|trainee|junior)\b', title))
+    early = bool(re.search(r'\b(intern(?:ship)?|fresher|graduate|entry.level|trainee|junior)\b', title)) or '/internship/' in job.get('link', '').lower()
     senior = bool(re.search(r'\b(senior|lead|principal|director|staff|manager|head)\b', title))
     return 0 if senior else 2 if early else 1
 
