@@ -5,6 +5,7 @@ import hmac
 import threading
 from backend.public_cache import PublicCache
 from backend.tailoring import clarify_evidence
+from backend.ats import listing_reviewer
 import json
 import re
 import requests
@@ -24,7 +25,7 @@ from pydantic import BaseModel, Field
 from agent.llm.gemini_client import GeminiClient
 from jobs.scout_scraper import ScoutScraper, internship_card_fields
 from backend.accounts import Credentials, Profile, ProfileInput, Session, WebsiteAlert, auth_request, current_user, read_profile, save_profile
-from backend.matching import match, clean, contains, india_eligible, india_location, internship_tier, SKILLS
+from backend.matching import match, clean, contains, india_eligible, india_location, SKILLS
 from backend.ats import review_resume
 from jobs.company_boards import fetch_company_jobs
 from urllib.parse import urlencode
@@ -185,6 +186,35 @@ def get_profile(background_tasks: BackgroundTasks, user=Depends(current_user)):
 def update_profile(payload: ProfileInput, user=Depends(current_user)):
     return save_profile(payload, user)
 
+def _order(job):
+    paid = job['pay_rank'] == 2
+    confirmed = job.get('location_status') == 'confirmed'
+    score = job['compatibility'] if job['compatibility'] is not None else -1
+    return (paid, score, confirmed) if paid else (paid, confirmed, job['pay_rank'], score)
+
+
+def _screen(job, review):
+    """Drop explicit conflicts before streaming. Missing evidence is not ineligibility."""
+    description = job.get('description') or ''
+    criteria = job.get('eligibility_text') or ''
+    fit = review(description)
+    checks = fit['eligibility']
+    if criteria and criteria not in ' '.join(description.split()):
+        checks += [item for item in review(criteria)['eligibility'] if item not in checks]
+    for item in checks:
+        if item['status'] == 'Possible mismatch':
+            return False
+        if item['label'] == 'Start window':
+            end = re.search(r"\b(?:and|by|between .+? to) (\d{1,2})(?:st|nd|rd|th)? ([a-z]+['’ ]+\d{2,4})\b",
+                            item['detail'], re.I)
+            if end and expired({'deadline': ' '.join(end.groups())}):
+                return False
+    job['compatibility'] = fit['compatibility']
+    job['pay_rank'] = pay_priority(job)
+    job['confirm'] = [item['detail'] for item in checks if item['status'] == 'Confirm']
+    return True
+
+
 @app.get('/api/alerts')
 def list_alerts(user=Depends(current_user)):
     with Session() as db:
@@ -192,6 +222,7 @@ def list_alerts(user=Depends(current_user)):
         profile = db.get(Profile, user['id'])
         result = [alert_payload(a) for a in alerts]
         india = profile and profile.location.strip().lower() == 'india'
+        review = listing_reviewer(profile.resume if profile else '')
     legacy = [i for i, job in enumerate(result) if 'stipend' not in job and
               job['link'].startswith('https://internshala.com/internship/detail/')][:10]
     if legacy:
@@ -203,8 +234,9 @@ def list_alerts(user=Depends(current_user)):
         result = [job for job in result if india_eligible(job)]
         for job in result:
             job['location_status'] = india_location(job)
-    result.sort(key=lambda j: (j['created_at'][:10], j.get('location_status') == 'confirmed', pay_priority(j)), reverse=True)
-    return {'alerts': result}
+    screened = [job for job in result if _screen(job, review)]
+    screened.sort(key=lambda j: (_order(j), j['created_at']), reverse=True)
+    return {'alerts': screened, 'excluded': len(result) - len(screened)}
 @app.get('/api/health')
 def health():
     return {"status": "ok"}
@@ -434,7 +466,9 @@ def dashboard_matches(profile):
                               ('title', 'company', 'location', 'stipend', 'deadline', 'duration', 'link')})
                 if len(cards) == 6:
                     break
-            return {'state': 'ready' if cards else 'empty', 'jobs': cards}
+            scores = {job['link']: job['compatibility'] for job in event['jobs']}
+            return {'state': 'ready' if cards else 'empty', 'jobs': cards,
+                    'scores': [scores[card['link']] for card in cards]}
 
 
 @app.get('/api/jobs/dashboard')
@@ -494,11 +528,13 @@ def search_events(payload, reuse_public=False, dashboard=False):
             return name, jobs, status
         except Exception:
             return name, [], 'Unavailable'
+    review = listing_reviewer(payload.text)
+    excluded = 0
     def priority(job):
-        return (internship_tier(job, payload.role), job.get('location_status') == 'confirmed',
-                pay_priority(job) if internships else 0)
+        return _order(job) if internships else (job.get('location_status') == 'confirmed',)
 
     def consider(job):
+        nonlocal excluded
         if expired(job):
             return None
         result = match(job, payload.text, payload.role, payload.location)
@@ -507,6 +543,9 @@ def search_events(payload, reuse_public=False, dashboard=False):
         score, job['shared_terms'] = result
         if payload.location.strip().lower() == 'india':
             job['location_status'] = india_location(job)
+        if not _screen(job, review):
+            excluded += 1
+            return None
         ranked.append((score, job))
         return job
 
@@ -609,7 +648,7 @@ def search_events(payload, reuse_public=False, dashboard=False):
     for name in search_links:
         if statuses.get(name, '').startswith(('HTTP 403', 'HTTP 429')):
             statuses[name] = 'Unavailable; search directly'
-    yield {'type': 'complete', 'result': {"jobs": jobs, "sources": statuses, 'search_links': search_links, 'ranking_method': ranking_method, 'ranking_reason': ranking_reason}}
+    yield {'type': 'complete', 'result': {"jobs": jobs, 'excluded': excluded, "sources": statuses, 'search_links': search_links, 'ranking_method': ranking_method, 'ranking_reason': ranking_reason}}
 
 def _resume_highlights(sections, title, description):
     """Select exact source excerpts; never construct new resume claims."""

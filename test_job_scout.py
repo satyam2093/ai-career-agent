@@ -760,3 +760,39 @@ def test_tailor_keeps_hardware_scope_and_never_promotes_learning():
                  'Skills\nTechnical: Learning Python, Tableau',
                  'Projects\nForecast — Python\nSeparate project — scikit-learn']
     assert clarify_evidence(ambiguous, reqs) == (ambiguous, [])
+
+
+def test_search_filters_before_streaming_and_keeps_paid_compatibility_order():
+    from backend.ats import review_resume
+    text = 'Location - Patna, Bihar\nProjects\nBuilt a Python app.\nSkills\nSQL'
+    base = dict(title='Python Intern', location='India', stipend='INR 8500')
+    jobs = [dict(base, link='https://example.com/' + str(i), description=d)
+            for i, d in enumerate(['Python, Docker, AWS', 'Python', 'Python. Are from Bangalore only.',
+                                   'Python. Must reside in Pune.', 'Python and SQL', 'Python'])]
+    jobs[1]['location'] = 'Remote'
+    jobs[-1]['stipend'] = 'Unpaid'
+    with patch.object(website.ScoutScraper, '_scrape_remoteok', return_value=(jobs, 'OK')), \
+         patch.object(website.ScoutScraper, '_scrape_remotive', return_value=([], 'OK')), \
+         patch.object(website.ScoutScraper, '_scrape_linkedin', return_value=([], 'OK')), \
+         patch.object(website.ScoutScraper, '_scrape_internshala', return_value=([], 'OK')), \
+         patch.object(website.ScoutScraper, '_scrape_unstop', return_value=([], 'OK')), \
+         patch.object(website.ScoutScraper, '_scrape_indeed', return_value=([], 'OK')), \
+         patch.object(website, 'fetch_company_jobs', return_value=([], 'OK')), \
+         patch.object(website, 'GeminiClient') as llm:
+        llm.return_value.ask_json.return_value = {'scores': [{'id': i, 'score': i} for i in range(4)]}
+        events = list(website.search_events(website.Search(text=text, role='Intern', location='India')))
+    assert {e['job']['link'][-1] for e in events if e['type'] == 'match'} == {'1','4','0'}
+    result = events[-1]['result']
+    assert result['excluded'] == 2
+    assert [job['link'][-1] for job in result['jobs']] == ['1','4','0','5']
+    assert all(j['compatibility'] == review_resume(text, j['description'])['compatibility'] for j in result['jobs'])
+
+
+def test_uncertain_eligibility_stays_visible_and_past_start_window_is_hidden():
+    review = website.listing_reviewer('Location - Patna, Bihar\nSkills\nPython')
+    for text in ['Work in Bangalore', 'Bangalore preferred', 'Are from India only', 'Must have own bike',
+                 'Must live in Pune or be willing to relocate', 'Are from Patna only']:
+        assert website._screen(dict(description=text), review)
+    assert not website._screen(dict(description="Can start the internship between 1st Jan'20 and 2nd Feb'20"), review)
+    assert not website._screen(dict(description='Python', eligibility_text='Are from Bangalore only'), review)
+    assert website._screen(dict(description='Are from Bangalore only'), website.listing_reviewer('Skills\nPython'))

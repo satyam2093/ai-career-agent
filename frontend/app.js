@@ -49,6 +49,7 @@ async function loadAlerts() {
   if (!response.ok) throw Error('Could not load daily matches.');
   const data = await response.json();
   const container = $('alerts-list'); container.replaceChildren();
+  $('alerts-status').textContent = data.excluded ? data.excluded + ' hidden due to location or start dates.' : '';
   if (!data.alerts.length) { container.className = 'empty'; container.append(el('h3','No daily matches yet.'), el('p','Enable daily matches and save your profile. Check back after the next search.')); return; }
   container.className = 'job-list';
   data.alerts.forEach(job => container.append(jobCard(job)));
@@ -217,7 +218,10 @@ $('search').onclick = () => run($('search'), $('status'), async () => {
   } finally {
     searchController = null;
   }
-  $('status').textContent = 'Ranking: ' + (data.ranking_method === 'AI-assisted' ? 'AI-assisted' : 'skills-based') + (data.ranking_reason ? ' (' + data.ranking_reason + ')' : '') + '. Source status: ' + Object.entries(data.sources).map(([name, status]) => name + ': ' + status).join(' · ');
+  $('status').textContent = (/\bintern(?:ship|ships)?\b/i.test(payload.role) ? 'Paid internships first, sorted by resume compatibility. ' : '') +
+    (data.excluded ? data.excluded + ' hidden due to location or start dates. ' : '') +
+    (data.ranking_method === 'AI-assisted' ? 'AI helped break ties. ' : '') +
+    'Sources checked: ' + Object.keys(data.sources).length + '.';
   Object.entries(data.search_links || {}).forEach(([name, url]) => {
     if (data.sources[name] === 'Unavailable; search directly') {
       const link = el('a', ' Search ' + name + ' ↗'); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; $('status').append(link);
@@ -300,7 +304,8 @@ async function searchLive(payload, cards, signal) {
           }
           const card = jobCard(event.job);
           cards.set(event.job.link, card);
-          $('jobs').append(card);
+          const next = Array.from($('jobs').children).find(node => Number(node.dataset.fit) < Number(card.dataset.fit));
+          $('jobs').insertBefore(card, next || null);
           showMatchCount(cards.size);
           $('count').textContent = cards.size + ' FOUND SO FAR';
         } else if (event.type === 'ranking') {
@@ -335,7 +340,12 @@ function renderJobs(jobs, cards) {
 
 function jobCard(job) {
     const card = el('article', '', 'job'); card.append(el('div',job.source || 'Job source','source'), el('h3',job.title || 'Untitled role'), el('p',[job.company, job.location].filter(Boolean).join(' · ')), el('p',job.shared_terms.length ? 'Shared resume terms: ' + job.shared_terms.join(', ') : 'Review the listing for relevance.'));
+    card.dataset.fit = String(job.compatibility ?? -1);
+    const fit = Number.isInteger(job.compatibility) ? job.compatibility + '% compatible' : 'Compatibility unknown';
+    const pay = ['Unpaid', 'Pay unconfirmed', 'Paid'][job.pay_rank];
+    card.prepend(el('div', [pay, fit].filter(Boolean).join(' · '), 'job-fit'));
     listingDetails(card, job);
+    if (job.confirm?.length) card.append(el('p', 'Confirm before applying — ' + job.confirm.join(' · '), 'job-confirm'));
     if (job.location_status === 'unverified') card.append(el('p', 'Location unverified — check whether applicants in India are eligible.'));
     if (job.location_status === 'confirmed' && /remote|work from home|wfh/i.test(job.location)) card.append(el('p', 'India location supported by the listing. Check all other eligibility requirements.'));
     if (job.location_evidence) card.append(el('p', job.location_evidence));

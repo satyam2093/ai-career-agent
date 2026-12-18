@@ -1,6 +1,6 @@
 // Only public posting fields go into the short-lived browser snapshot.
 const PaidListings = (() => {
-  const key = 'job-scout.paid.v1';
+  const key = 'job-scout.paid.v2';
   const maxAge = 24 * 60 * 60 * 1000;
   const months = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
   function closingDay(value) {
@@ -50,6 +50,7 @@ function paidDashboard(apiBase, getToken, initial = null) {
   const panel = byId('quick'), list = byId('quick-list'), more = byId('quick-more');
   const note = byId('quick-note'), clear = byId('quick-clear');
   let storage, snapshot, request, expanded = false, lastRefresh = 0;
+  let scores = new Map();
   let featured = PaidListings.publicSnapshot(initial, Date.now());
   const publicNote = () => getToken() ? 'Public listings while we check your profile.' : 'Sign in for personalized matches.';
   try { storage = window.localStorage; } catch {}
@@ -59,6 +60,7 @@ function paidDashboard(apiBase, getToken, initial = null) {
     return el;
   }
   function reset() {
+    scores.clear();
     request?.abort();
     snapshot = featured;
     expanded = false;
@@ -86,16 +88,19 @@ function paidDashboard(apiBase, getToken, initial = null) {
       link.target = '_blank';
       link.append(element('strong', job.title + ' ↗'), element('span', job.company + ' · ' + job.location),
         element('b', job.stipend), element('small', 'Apply by ' + job.deadline + (job.duration ? ' · ' + job.duration : '')));
+      const score = scores.get(job.link);
+      if (!snapshot.public && Number.isInteger(score)) link.append(element('b', score + '% compatible'));
       return link;
     }));
   }
-  function save(jobs) {
+  function save(jobs, values) {
     const at = Date.now();
     const picks = PaidListings.select(jobs, at);
     if (!picks.length) return false;
+    scores = new Map(jobs.map((job, i) => [job.link, values?.[i] ?? job.compatibility]));
     snapshot = {at, jobs:picks};
     try { storage?.setItem(PaidListings.key, JSON.stringify(snapshot)); } catch {}
-    draw('Check the listing before applying.');
+    draw('Highest compatibility first. Confirm remaining requirements with the employer.');
     return true;
   }
   function unavailable() {
@@ -118,7 +123,11 @@ function paidDashboard(apiBase, getToken, initial = null) {
       const data = await res.json();
       if (controller.signal.aborted || token !== getToken()) return;
       if (data.state === 'setup') return reset();
-      if (!save(data.jobs)) unavailable();
+      if (!save(data.jobs, data.scores)) {
+        snapshot = {at:Date.now(), jobs:[]};
+        try { storage?.removeItem(PaidListings.key); } catch {}
+        draw('No confirmed paid matches right now. Try a full search.');
+      }
     } catch {
       if (!controller.signal.aborted && token === getToken()) unavailable();
     }

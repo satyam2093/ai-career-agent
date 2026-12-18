@@ -67,20 +67,37 @@ def _mentions(text, aliases):
     return list(dict.fromkeys(hits))
 
 
+_CITIES = ('bangalore|bengaluru|hyderabad|pune|mumbai|bombay|new delhi|delhi|noida|gurgaon|gurugram|'
+           'chennai|kolkata|kochi|cochin|ahmedabad|jaipur|patna|bhubaneswar|chandigarh|indore|'
+           'coimbatore|mysore|mysuru|thiruvananthapuram|trivandrum|visakhapatnam|lucknow|nagpur|'
+           'surat|vadodara|faridabad|ghaziabad|navi mumbai|thane|ranchi|bhopal|kanpur|madurai')
+_LOCAL = re.compile(
+    rf'\b(?:from|based in|residents of|residing in|located in) (?P<only>{_CITIES}) (?:residents? )?only\b'
+    rf'|\b(?:must (?:currently )?(?:live|reside|be based|be located|be residing) in|'
+    rf'only (?:candidates|applicants|residents) (?:from|based in|living in|of)) (?P<must>{_CITIES})\b'
+    rf'|\b(?P<city>{_CITIES})[- ](?:based )?(?:candidates|residents|applicants) only\b', re.I)
+
+
 def _eligibility(text, description):
     """Surface stated constraints without guessing availability or personal attributes."""
     results = []
-    location = re.search(r'(?im)^\s*(?:current\s+)?(?:location|city)\s*[:–-]\s*([\w .]+)', text)
+    location = re.search(rf'(?im)^[ \t]*(?:current\s+)?(?:location|city)\s*[:–-]\s*({_CITIES})\b', text)
     city = location[1].strip().casefold() if location else ''
-    aliases = {'bengaluru': 'bangalore', 'gurugram': 'gurgaon', 'bombay': 'mumbai'}
+    aliases = {'bengaluru': 'bangalore', 'gurugram': 'gurgaon', 'bombay': 'mumbai',
+               'new delhi': 'delhi', 'cochin': 'kochi', 'mysuru': 'mysore', 'trivandrum': 'thiruvananthapuram'}
     def add(label, detail, status='Confirm'):
         results.append({'label': label, 'detail': detail, 'status': status})
-    required = re.search(r'\b(?:are from|must (?:live|reside|be based) in|based in|residents of|from)\s+([a-z]+(?: [a-z]+){0,2}) only\b', description, re.I)
-    if required:
-        target = required[1].strip().casefold()
+    criteria = ' '.join(description.split())
+    targets = {next(g for g in m.groups() if g).casefold() for m in _LOCAL.finditer(criteria)}
+    if len(targets) == 1:
+        target = targets.pop()
         same = aliases.get(city, city) == aliases.get(target, target)
+        flexible = re.search(r'\b(?:relocat\w*|willing to move|or nearby|or surrounding)\b', criteria, re.I)
+        alternative = re.search(rf'\b{target}\s*(?:,|/|or\b|and\b)\s*(?:{_CITIES})\b', criteria, re.I)
         add('Location', target.title() + ' only' + (' · Resume lists ' + city.title() if city else ''),
-            'Matches' if same else 'Possible mismatch' if city else 'Confirm')
+            'Matches' if same else 'Possible mismatch' if city and not flexible and not alternative else 'Confirm')
+    elif targets:
+        add('Location', 'Check the listed cities')
     modes = [name for name, pattern in [('Hybrid', r'\bhybrid\b'), ('In office', r'\bin[- ]office\b|\bon[- ]site\b'),
                                         ('Remote', r'\bwork from home\b|\bremote\b')] if re.search(pattern, description, re.I)]
     if modes:
@@ -134,10 +151,10 @@ def _resume_aliases(skill):
     return SKILL_ALIASES[skill] + RESUME_ALIASES.get(skill, ())
 
 
-def _fit(text, description, skills, present):
+def _fit(text, description, skills, present, context=None):
     required = re.search(r'(?ims)^[ \t]*(?:skill\(s\) required|required skills|must[- ]have skills|mandatory skills)\s*:?(.*?)(?=^\s*(?:who can apply|other requirements|perks|preferred skills|nice to have|benefits|responsibilities|about the company)\b|\Z)', description)
     required_text = required[1] if required else ''
-    applied, listed = _context(text)
+    applied, listed = context or _context(text)
     rows = []
     for skill in skills:
         aliases = _resume_aliases(skill)
@@ -155,6 +172,25 @@ def _fit(text, description, skills, present):
             'technical': percent(technical, {'Applied', 'Listed'}), 'coverage': coverage,
             'experience': experience, 'requirements': rows,
             'eligibility': _eligibility(text, description)}
+
+
+def _job_skills(description):
+    job_text = '\n'.join(' '.join(line.split()) for line in clean(description).splitlines())
+    return [skill for skill, aliases in SKILL_ALIASES.items()
+            if any(alias in job_text for alias in aliases) and _mentions(job_text, aliases)]
+
+
+def listing_reviewer(text):
+    """Reuse only within one search. Never put personal matches into public feed caches."""
+    context = _context(text)
+    mentions = {}
+    def review(description):
+        skills = _job_skills(description)
+        for skill in skills:
+            if skill not in mentions:
+                mentions[skill] = bool(_mentions(text, _resume_aliases(skill)))
+        return _fit(text, description, skills, [s for s in skills if mentions[s]], context)
+    return review
 
 
 def review_resume(text, description=''):
@@ -187,8 +223,7 @@ def review_resume(text, description=''):
         {'label': 'Bullet points', 'points': 10, 'passed': has_bullets,
          'tip': 'Use simple bullet points for achievements and responsibilities, where appropriate.'},
     ]
-    job_text = clean(description)
-    job_skills = [skill for skill, aliases in SKILL_ALIASES.items() if _mentions(job_text, aliases)] if description.strip() else []
+    job_skills = _job_skills(description)
     evidence = {skill: _mentions(text, _resume_aliases(skill)) for skill in job_skills}
     present = [skill for skill in job_skills if evidence[skill]]
     missing = [skill for skill in job_skills if not evidence[skill]]

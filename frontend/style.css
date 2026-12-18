@@ -53,3 +53,5 @@
 .fit-table th:first-child{text-align:left}
 .fit-table tr:first-child{background:#edf6ee}
 .fit-table tr:nth-child(3) td{font-weight:700;color:#156045}
+.job-fit{align-self:flex-start;padding:7px 12px;margin:0 0 14px;border-radius:10px;background:#e5f5e9;color:#12533d;font-size:15px;font-weight:700;line-height:1.4}
+.job .job-confirm{color:#79410e;background:#fff7e8;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.5}
