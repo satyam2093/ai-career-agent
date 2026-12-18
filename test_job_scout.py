@@ -503,3 +503,47 @@ def test_deadlines_ignore_unknown_and_include_closing_day():
         assert expired({'deadline': value}, today)
     for value in ("18 Dec' 26", "1 Jan' 27", 'Not specified', ''):
         assert not expired({'deadline': value}, today)
+
+
+def test_stream_paid_before_slow_source_and_ranking():
+    from threading import Event
+    release = Event()
+    def slow(*args):
+        release.wait(5)
+        return [], 'OK'
+    paid = dict(title='Python Intern', company='Example', location='India',
+                link='https://example.com/paid', stipend='INR 9000', description='Python')
+    unpaid = dict(paid, link='https://example.com/unpaid', stipend='Unpaid')
+    payload = website.Search(role='Python Intern', location='India', text='Python SQL developer with training in data analysis.')
+    with patch.object(website.ScoutScraper, '_scrape_remoteok', side_effect=slow), \
+         patch.object(website.ScoutScraper, '_scrape_remotive', return_value=([unpaid, paid, paid], 'OK')), \
+         patch.object(website.ScoutScraper, '_scrape_linkedin', return_value=([], 'OK')), \
+         patch.object(website.ScoutScraper, '_scrape_internshala', return_value=([], 'OK')), \
+         patch.object(website.ScoutScraper, '_scrape_unstop', return_value=([], 'OK')), \
+         patch.object(website.ScoutScraper, '_scrape_indeed', side_effect=RuntimeError), \
+         patch.object(website, 'fetch_company_jobs', return_value=([], 'OK')), \
+         patch.object(website, 'GeminiClient') as llm:
+        llm.return_value.model = None
+        events = website.search_events(payload)
+        try:
+            first = next(event for event in events if event['type'] == 'match')
+            assert first['job']['link'] == paid['link']
+            llm.assert_not_called()
+        finally:
+            release.set()
+        rest = list(events)
+        assert not any(event['type'] == 'match' for event in rest)
+        assert [e['type'] for e in rest[-2:]] == ['ranking', 'complete']
+        result = rest[-1]['result']
+        assert [j['link'] for j in result['jobs']] == [paid['link'], unpaid['link']]
+        assert result['sources']['Indeed'] == 'Unavailable'
+
+
+def test_stream_endpoint_uses_private_newline_delimited_json():
+    import json
+    events = [{'type': 'progress', 'checked': 1}, {'type': 'complete', 'result': {'jobs': []}}]
+    with patch.object(website, 'search_events', return_value=events):
+        response = client.post('/api/jobs/search/stream', json={'role':'Intern', 'text':'Python SQL developer with data analysis projects.'})
+        assert response.status_code == 200
+        assert 'no-store' in response.headers['cache-control']
+        assert [json.loads(line) for line in response.iter_lines()] == events

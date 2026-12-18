@@ -1,8 +1,21 @@
 // Set this to the separately hosted Job Scout API URL when deploying the static site.
 const API_BASE = window.JOB_SCOUT_API || '';
 const $ = id => document.getElementById(id);
-let jobs = [];
+let searchController;
 let token = sessionStorage.getItem('job_scout_token') || '';
+function handleVerification() {
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  const query = new URLSearchParams(location.search);
+  const failed = fragment.has('error') || query.has('error') || fragment.has('error_code') || query.has('error_code');
+  if (!failed && !fragment.has('access_token') && !query.has('code')) return;
+  // Discard callback credentials. Login still goes through the normal verified session flow.
+  history.replaceState(null, '', location.pathname + '#account');
+  $('account-status').textContent = failed
+    ? 'This link may have expired or already been used. Try signing in. If your email is unconfirmed, request a new link.'
+    : token ? 'Verification link opened. You are already signed in.' : 'Verification link opened. Sign in with the email and password you used to register.';
+  $('account').scrollIntoView();
+}
+handleVerification();
 async function loadProfile() {
   const response = await fetch(API_BASE + '/api/account/profile', {headers:{Authorization:'Bearer ' + token}});
   if (!response.ok) throw Error('Please sign in again.');
@@ -16,9 +29,9 @@ async function loadProfile() {
 }
 $('signup').onclick = () => run($('signup'), $('account-status'), async () => { const data = await api('/api/account/signup', {email:$('email').value, password:$('password').value}); $('account-status').textContent = data.message; }, 'Creating account…');
 $('login').onclick = () => run($('login'), $('account-status'), async () => { const data = await api('/api/account/login', {email:$('email').value, password:$('password').value}); token = data.access_token; sessionStorage.setItem('job_scout_token', token); await loadProfile(); $('password').value = ''; $('account-status').textContent = 'Signed in.'; }, 'Signing in…');
-$('logout').onclick = () => { sessionStorage.removeItem('job_scout_token'); token = ''; $('auth-form').hidden = false; $('signed-in').hidden = true; $('alerts-section').hidden = true; $('alerts-nav').href = '#account'; $('alerts-list').replaceChildren(); $('resume').value = ''; $('role').value = ''; $('ats-results').hidden = true; $('ats-editor').hidden = true; $('ats-resume').value = ''; $('account-status').textContent = 'Signed out.'; };
+$('logout').onclick = () => { searchController?.abort(); $('jobs').replaceChildren(); $('count').textContent = ''; $('status').textContent = ''; sessionStorage.removeItem('job_scout_token'); token = ''; $('auth-form').hidden = false; $('signed-in').hidden = true; $('alerts-section').hidden = true; $('alerts-nav').href = '#account'; $('alerts-list').replaceChildren(); $('resume').value = ''; $('role').value = ''; $('ats-results').hidden = true; $('ats-editor').hidden = true; $('ats-resume').value = ''; $('account-status').textContent = 'Signed out.'; };
 $('save-profile').onclick = () => run($('save-profile'), $('account-status'), async () => { await api('/api/account/profile', {resume:$('resume').value, role:$('role').value, location:$('location').value, alerts_enabled:$('alerts').checked}); $('account-status').textContent = 'Profile and preferences saved.'; }, 'Saving profile…');
-if (token) loadProfile().catch(() => { sessionStorage.removeItem('job_scout_token'); token = ''; $('account-status').textContent = 'Your session expired. Please sign in again.'; });
+if (token) loadProfile().catch(() => { searchController?.abort(); $('jobs').replaceChildren(); $('count').textContent = ''; $('status').textContent = ''; sessionStorage.removeItem('job_scout_token'); token = ''; $('account-status').textContent = 'Your session expired. Please sign in again.'; });
 async function loadAlerts() {
   const response = await fetch(API_BASE + '/api/alerts', {headers:{Authorization:'Bearer ' + token}});
   if (!response.ok) throw Error('Could not load daily matches.');
@@ -32,7 +45,7 @@ async function loadAlerts() {
     if (job.location_status === 'unverified') card.append(el('p', 'Location unverified — check whether applicants in India are eligible.'));
     if (job.location_evidence) card.append(el('p', job.location_evidence));
     if (/^https?:\/\//i.test(job.link)) { const link = el('a','View job ↗'); link.href = job.link; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link); }
-    const button = el('button','Tailor resume ↗'); button.onclick = () => { jobs.push(job); tailor(jobs.length - 1, button); }; card.append(button); container.append(card);
+    const button = el('button','Tailor resume ↗'); button.onclick = () => tailor(job, button); card.append(button); container.append(card);
   });
 }
 $('refresh-alerts').onclick = () => run($('refresh-alerts'), $('alerts-status'), loadAlerts, 'Refreshing matches…');
@@ -92,15 +105,42 @@ $('ats-check').onclick = () => run($('ats-check'), $('ats-status'), async () => 
 }, 'Checking resume…');
 $('ats-create').onclick = () => { $('ats-resume').value = atsDraft; $('ats-editor').hidden = false; $('ats-editor').scrollIntoView({behavior:'smooth', block:'nearest'}); };
 for (const id of ['resume', 'ats-description']) $(id).addEventListener('input', () => { $('ats-results').hidden = true; $('ats-editor').hidden = true; });
+const jumpToMatches = el('a', '');
+jumpToMatches.href = '#opportunities';
+jumpToMatches.hidden = true;
+$('search').after(jumpToMatches);
+function showMatchCount(count) {
+  jumpToMatches.hidden = !count;
+  jumpToMatches.textContent = 'View ' + count + (count === 1 ? ' match' : ' matches') + ' ↓';
+}
+$('logout').addEventListener('click', () => showMatchCount(0));
 $('search').onclick = () => run($('search'), $('status'), async () => {
-  const data = await api('/api/jobs/search', {text:$('resume').value, role:$('role').value, location:$('location').value}); jobs = data.jobs;
+  showMatchCount(0);
+  const payload = {text:$('resume').value, role:$('role').value, location:$('location').value};
+  const cards = new Map();
+  const controller = new AbortController();
+  searchController = controller;
+  $('jobs').replaceChildren(el('p', 'Looking for relevant opportunities...'));
+  $('count').textContent = 'SEARCHING';
+  $('status').textContent = 'Checking job sources...';
+  let data;
+  try {
+    data = await searchLive(payload, cards, controller.signal);
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    $('count').textContent = cards.size + ' MATCHES - SEARCH INTERRUPTED';
+    if (!cards.size) $('jobs').replaceChildren(el('p', 'Search interrupted. Please try again.'));
+    throw error;
+  } finally {
+    searchController = null;
+  }
   $('status').textContent = 'Ranking: ' + (data.ranking_method === 'AI-assisted' ? 'AI-assisted' : 'skills-based') + (data.ranking_reason ? ' (' + data.ranking_reason + ')' : '') + '. Source status: ' + Object.entries(data.sources).map(([name, status]) => name + ': ' + status).join(' · ');
   Object.entries(data.search_links || {}).forEach(([name, url]) => {
     if (data.sources[name] === 'Unavailable; search directly') {
       const link = el('a', ' Search ' + name + ' ↗'); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; $('status').append(link);
     }
   });
-  $('count').textContent = jobs.length + ' OPPORTUNITIES FOUND'; renderJobs();
+  $('count').textContent = data.jobs.length + ' OPPORTUNITIES FOUND'; renderJobs(data.jobs, cards);
 }, 'Finding matching jobs…');
 function el(tag, text, cls) { const node = document.createElement(tag); node.textContent = text; if (cls) node.className = cls; return node; }
 function listingDetails(card, job) {
@@ -125,11 +165,72 @@ function listingDetails(card, job) {
     card.append(check);
   }
 }
-function renderJobs() {
-  const container = $('jobs'); container.replaceChildren();
-  if (!jobs.length) { container.className = 'empty'; container.append(el('h3','No jobs found this time.'), el('p','Try another role or location. Some sources may be unavailable.')); return; }
+async function searchLive(payload, cards, signal) {
+  const response = await fetch(API_BASE + '/api/jobs/search/stream', {
+    method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + token},
+    body:JSON.stringify(payload), signal
+  });
+  if (response.status === 404 || !response.body) return api('/api/jobs/search', payload);
+  if (!response.ok) {
+    const {detail} = await response.json().catch(() => ({}));
+    throw Error(typeof detail === 'string' ? detail : 'Check your resume, role and location.');
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (true) {
+      const {value, done} = await reader.read();
+      buffer += decoder.decode(value, {stream:!done});
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line);
+        if (event.type === 'complete') return event.result;
+        if (event.type === 'progress') {
+          $('status').textContent = event.checked + ' of ' + event.total + ' searches finished. Checking listing details...';
+        } else if (event.type === 'match' && !cards.has(event.job.link)) {
+          if (!cards.size) {
+            $('jobs').replaceChildren();
+            $('jobs').className = 'job-list';
+          }
+          const card = jobCard(event.job);
+          cards.set(event.job.link, card);
+          $('jobs').append(card);
+          showMatchCount(cards.size);
+          $('count').textContent = cards.size + ' FOUND SO FAR';
+        } else if (event.type === 'ranking') {
+          if (event.jobs.length) renderJobs(event.jobs, cards);
+          $('count').textContent = event.jobs.length + ' FOUND - RANKING';
+          $('status').textContent = 'Updating the order. You can open any match now.';
+        }
+      }
+      if (done) throw Error('Search ended early. Please try again.');
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function renderJobs(jobs, cards) {
+  const container = $('jobs');
+  showMatchCount(jobs.length);
+  if (!jobs.length) {
+    container.className = 'empty';
+    container.replaceChildren(el('h3','No jobs found this time.'), el('p','Try another role or location. Some sources may be unavailable.'));
+    return;
+  }
   container.className = 'job-list';
-  jobs.forEach((job, index) => {
+  // Reuse open descriptions and in-progress tailoring actions through ranking.
+  const ordered = jobs.map(job => {
+    if (!cards.has(job.link)) cards.set(job.link, jobCard(job));
+    return cards.get(job.link);
+  });
+  container.replaceChildren(...ordered);
+}
+
+function jobCard(job) {
     const card = el('article', '', 'job'); card.append(el('div',job.source || 'Job source','source'), el('h3',job.title || 'Untitled role'), el('p',[job.company, job.location].filter(Boolean).join(' · ')), el('p',job.shared_terms.length ? 'Shared resume terms: ' + job.shared_terms.join(', ') : 'Review the listing for relevance.'));
     listingDetails(card, job);
     if (job.location_status === 'unverified') card.append(el('p', 'Location unverified — check whether applicants in India are eligible.'));
@@ -137,11 +238,10 @@ function renderJobs() {
     if (job.location_evidence) card.append(el('p', job.location_evidence));
     if (job.eligibility_text) card.append(el('p', 'Listing’s applicant criteria: ' + job.eligibility_text));
     const link = el('a','View job ↗'); link.href = job.link; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link);
-    const button = el('button','Tailor resume ↗'); button.onclick = () => tailor(index, button); card.append(button); container.append(card);
-  });
+    const button = el('button','Tailor resume ↗'); button.onclick = () => tailor(job, button); card.append(button);
+    return card;
 }
-function tailor(index, button) {
-  const job = jobs[index];
+function tailor(job, button) {
   run(button, $('status'), async () => {
     const description = job.description && job.description.length >= 20 ? job.description : prompt('This listing did not include a full description. Open the job link and paste its description here:'); if (!description || description.length < 20) throw Error('A job description of at least 20 characters is needed.');
     const data = await api('/api/resume/tailor', {text:$('resume').value, title:job.title, company:job.company, description});

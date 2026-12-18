@@ -11,7 +11,8 @@ import requests
 from bs4 import BeautifulSoup, SoupStrainer
 from backend.matching import pay_priority, is_internship, expired
 from urllib.parse import urlparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from fastapi.responses import StreamingResponse
 from pathlib import Path
 
 import fitz
@@ -330,9 +331,41 @@ def resume_pdf(payload: Resume, user=Depends(current_user)):
 
 @app.post('/api/jobs/search')
 def search(payload: Search, user=Depends(current_user)):
+    # Scheduled alerts and older clients still receive the final JSON result.
+    for event in search_events(payload):
+        if event['type'] == 'complete':
+            return event['result']
+
+
+@app.post('/api/jobs/search/stream')
+def stream_search(payload: Search, user=Depends(current_user)):
+    def lines():
+        for event in search_events(payload, reuse_public=True):
+            yield json.dumps(event, ensure_ascii=False) + '\n'
+    return StreamingResponse(lines(), media_type='application/x-ndjson',
+                             headers={'Cache-Control': 'private, no-store, no-transform',
+                                      'X-Accel-Buffering': 'no'})
+
+
+@lru_cache(maxsize=24)
+def _internship_feed(keyword, window):
+    # Only standard public India feeds, never arbitrary user input or resumes.
+    jobs, status = ScoutScraper()._scrape_internshala(keyword, 'India', internships_only=True)
+    if not jobs:
+        raise ValueError(status)
+    return jobs, status
+
+
+def search_events(payload, reuse_public=False):
     scraper = ScoutScraper()
     internships = bool(re.search(r'\bintern(?:ship|ships)?\b', payload.role, re.I))
     def internshala(keyword):
+        if (reuse_public and internships and payload.location.strip().lower() == 'india'
+                and keyword.lower() in {'intern', 'internship', 'internships', 'python', 'data science'}):
+            try:
+                return _internship_feed(keyword.lower(), int(monotonic() // 180))
+            except ValueError as exc:
+                return [], str(exc)
         return scraper._scrape_internshala(keyword, payload.location, internships_only=internships)
     # Call source implementations directly: aggregate fallbacks can mislabel their source.
     sources = {
@@ -357,42 +390,72 @@ def search(payload: Search, user=Depends(current_user)):
             return name, jobs, status
         except Exception:
             return name, [], 'Unavailable'
-    jobs, statuses, seen = [], {}, set()
-    with ThreadPoolExecutor(max_workers=len(sources)) as executor:
-        for name, found, status in executor.map(fetch, sources.items()):
-            statuses[name] = str(status)
-            for job in found:
-                link = str(job.get('link') or '')
-                if not link.startswith(('https://', 'http://')) or link in seen:
-                    continue
-                if internships and not is_internship(job):
-                    continue
-                seen.add(link)
-                jobs.append({k: str(job.get(k) or '')[:20000] for k in ('title', 'company', 'location', 'description', 'link', 'source', 'stipend', 'duration', 'deadline')})
-                if not jobs[-1]['stipend'] and isinstance(job.get('salary'), str):
-                    jobs[-1]['stipend'] = job['salary'][:200]
-    # Enrich plausible Internshala internships with details; bounded and parallel.
-    checks = [i for i, job in enumerate(jobs)
-              if urlparse(job['link']).netloc in {'internshala.com', 'www.internshala.com'}
-              and urlparse(job['link']).path.startswith('/internship/detail/')
-              and match(job, payload.text, payload.role, payload.location) is not None][:30]
-    with ThreadPoolExecutor(max_workers=6) as executor:
-        for i, verified in zip(checks, executor.map(enrich, (jobs[i] for i in checks))):
-            jobs[i] = verified
-    ranked = []
-    for job in jobs:
-        if expired(job):
-            continue
-        result = match(job, payload.text, payload.role, payload.location)
-        if result is not None:
-            score, job['shared_terms'] = result
-            if payload.location.strip().lower() == 'india':
-                job['location_status'] = india_location(job)
-            ranked.append((score, job))
     def priority(job):
         return (internship_tier(job, payload.role), job.get('location_status') == 'confirmed',
                 pay_priority(job) if internships else 0)
+
+    def consider(job):
+        if expired(job):
+            return None
+        result = match(job, payload.text, payload.role, payload.location)
+        if result is None:
+            return None
+        score, job['shared_terms'] = result
+        if payload.location.strip().lower() == 'india':
+            job['location_status'] = india_location(job)
+        ranked.append((score, job))
+        return job
+
+    ranked, statuses, seen = [], {}, set()
+    checks = 0
+    # A slow feed cannot block another feed's detail checks or their delivery.
+    feeds = ThreadPoolExecutor(max_workers=len(sources))
+    details = ThreadPoolExecutor(max_workers=6)
+    try:
+        pending = {feeds.submit(fetch, item): None for item in sources.items()}
+        yield {'type': 'progress', 'total': len(sources), 'checked': 0}
+        while pending:
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            ready = []
+            for future in done:
+                original = pending.pop(future)
+                if original is not None:
+                    try:
+                        ready.append(future.result())
+                    except Exception:
+                        ready.append(original)
+                    continue
+                name, found, status = future.result()
+                statuses[name] = str(status)
+                for raw in sorted(found or [], key=pay_priority, reverse=True):
+                    link = str(raw.get('link') or '')
+                    if not link.startswith(('https://', 'http://')) or link in seen:
+                        continue
+                    if internships and not is_internship(raw):
+                        continue
+                    seen.add(link)
+                    job = {k: str(raw.get(k) or '')[:20000] for k in (
+                        'title', 'company', 'location', 'description', 'link',
+                        'source', 'stipend', 'duration', 'deadline')}
+                    if not job['stipend'] and isinstance(raw.get('salary'), str):
+                        job['stipend'] = raw['salary'][:200]
+                    if (checks < 30 and link.startswith(('https://internshala.com/internship/detail/',
+                                                        'https://www.internshala.com/internship/detail/'))
+                            and match(job, payload.text, payload.role, payload.location) is not None):
+                        checks += 1
+                        pending[details.submit(enrich, job)] = job
+                    else:
+                        ready.append(job)
+            for job in ready:
+                if consider(job) and (not internships or pay_priority(job) == 2):
+                    yield {'type': 'match', 'job': job}
+            yield {'type': 'progress', 'total': len(sources), 'checked': len(statuses)}
+    finally:
+        feeds.shutdown(wait=False, cancel_futures=True)
+        details.shutdown(wait=False, cancel_futures=True)
+
     ranked.sort(key=lambda item: (priority(item[1]), item[0]), reverse=True)
+    yield {'type': 'ranking', 'jobs': [job for _, job in ranked[:50]]}
     # Limit the Gemini request and share only skills, not contact details or the resume.
     candidates = [job for _, job in ranked[:30]]
     ranking_method = 'skills'
@@ -434,7 +497,7 @@ def search(payload: Search, user=Depends(current_user)):
     for name in search_links:
         if statuses.get(name, '').startswith(('HTTP 403', 'HTTP 429')):
             statuses[name] = 'Unavailable; search directly'
-    return {"jobs": jobs, "sources": statuses, 'search_links': search_links, 'ranking_method': ranking_method, 'ranking_reason': ranking_reason}
+    yield {'type': 'complete', 'result': {"jobs": jobs, "sources": statuses, 'search_links': search_links, 'ranking_method': ranking_method, 'ranking_reason': ranking_reason}}
 
 def _resume_highlights(sections, title, description):
     """Select exact source excerpts; never construct new resume claims."""
