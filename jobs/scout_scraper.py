@@ -446,7 +446,7 @@ class ScoutScraper:
                         "description": clean_desc,
                         "source": "unstop",
                         "stipend": item.get("stipend") if isinstance(item.get("stipend"), str) else "",
-                        "deadline": str(item.get("end_date") or item.get("registration_end_date") or "")[:10]
+                        "deadline": str(item.get("registration_end_date") or item.get("end_date") or "")[:10]
                     })
                 return jobs, "OK"
             else:

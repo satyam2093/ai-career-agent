@@ -493,3 +493,13 @@ def test_cache_is_public_and_does_not_mutate_results():
         first['shared_terms'] = ['sql']
         assert 'shared_terms' not in website.enrich(job)
         assert verify.call_count == 1
+
+
+def test_deadlines_ignore_unknown_and_include_closing_day():
+    from datetime import date
+    from backend.matching import expired
+    today = date(2026, 12, 18)
+    for value in ("17 Dec' 26", '17 Dec 2026', '2022-04-15'):
+        assert expired({'deadline': value}, today)
+    for value in ("18 Dec' 26", "1 Jan' 27", 'Not specified', ''):
+        assert not expired({'deadline': value}, today)

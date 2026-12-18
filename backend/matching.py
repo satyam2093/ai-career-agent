@@ -1,6 +1,22 @@
 """Conservative, explainable matching for job search and daily alerts."""
 import re
 from html import unescape
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+def expired(job, today=None):
+    """Keep unknown dates and the entire closing day in Indian local time."""
+    raw = (job.get('deadline') or '').strip().replace("'", ' ').replace('’', ' ')
+    raw = ' '.join(raw.split())
+    if not raw:
+        return False
+    for fmt in ('%Y-%m-%d', '%d %b %y', '%d %b %Y', '%d %B %Y'):
+        try:
+            deadline = datetime.strptime(raw, fmt).date()
+        except ValueError:
+            continue
+        return deadline < (today or datetime.now(ZoneInfo('Asia/Kolkata')).date())
+    return False
 
 SKILLS = ('python', 'sql', 'java', 'javascript', 'react', 'mongodb', 'machine learning',
           'deep learning', 'data science', 'data analysis', 'analytics', 'computer vision',

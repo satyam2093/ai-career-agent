@@ -9,7 +9,7 @@ import json
 import re
 import requests
 from bs4 import BeautifulSoup, SoupStrainer
-from backend.matching import pay_priority, is_internship
+from backend.matching import pay_priority, is_internship, expired
 from urllib.parse import urlparse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -106,6 +106,7 @@ def _verify_remote_india(job):
             for promo in details.select('.training_skills, .training_link, .trainings_container, .training_container'):
                 promo.decompose()
             text = details.get_text('\n', strip=True)[:16000]
+            text = re.split(r'(?im)^(?:Number of openings|Candidate sign up|Sign up/ Login with Google|Apply now)\s*$', text, maxsplit=1)[0].strip()
             text = re.sub(r'Earn certifications in these skills.*?(?=Who can apply|Other requirements|Perks|\Z)', '', text, flags=re.I | re.S)
             criteria = details.select_one('.who_can_apply')
             eligibility = criteria.get_text(' ', strip=True)[:1200] if criteria else ''
@@ -114,8 +115,6 @@ def _verify_remote_india(job):
             if _structured_india_scope(soup, job):
                 updated['applicant_location_scope'] = 'india'
                 updated['location_evidence'] = 'The listing’s structured applicant-location field includes India.'
-                # Alerts persist the description rather than the transient evidence field.
-                updated['description'] = (updated['description'][:19900] + ' Eligible locations: India.')
             return updated
     except requests.RequestException:
         pass
@@ -187,6 +186,7 @@ def list_alerts(user=Depends(current_user)):
         with ThreadPoolExecutor(max_workers=5) as pool:
             for i, job in zip(legacy, pool.map(enrich, (result[i] for i in legacy))):
                 result[i] = job
+    result = [job for job in result if not expired(job)]
     if india:
         result = [job for job in result if india_eligible(job)]
         for job in result:
@@ -381,6 +381,8 @@ def search(payload: Search, user=Depends(current_user)):
             jobs[i] = verified
     ranked = []
     for job in jobs:
+        if expired(job):
+            continue
         result = match(job, payload.text, payload.role, payload.location)
         if result is not None:
             score, job['shared_terms'] = result
