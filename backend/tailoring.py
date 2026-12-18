@@ -48,12 +48,12 @@ def clarify_evidence(sections, requirements):
                 and 'Data visualization' in wanted):
             match = re.search(r'(?ims)^[ \t]*technical(?: skills)?[ \t]*:[ \t]*(.+?)(?=^\s*[\w &]+:|\Z)', section)
             if match:
-                items = [item.strip() for item in match[1].strip().split(',')]
+                items = [' '.join(item.split()) for item in match[1].strip().split(',')]
                 tools = [item for item in items if re.fullmatch(
                     r'(?:matplotlib|seaborn|tableau|power bi|plotly)(?:\s*\((?:beginner|intermediate|advanced|basic)\))?', item, re.I)]
                 if tools and len(items) > len(tools) and all(
                         re.fullmatch(r'[\w+.#/-]+(?: [\w+.#/-]+){0,2}(?:\s*\([\w -]+\))?', item)
-                        and not re.search(r'\b(?:no|not|learning|learned|learnt|interested|studying|without)\b', item, re.I)
+                        and not re.search(r'\b(?:no|not|learned|learnt|interested|studying|without)\b|^(?:currently )?learning\b', item, re.I)
                         for item in items):
                     rest = ', '.join(item for item in items if item not in tools)
                     grouped = ', '.join(tools)

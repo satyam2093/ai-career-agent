@@ -731,7 +731,7 @@ def test_pdf_project_title_and_hierarchy():
 def test_tailor_uses_project_context_and_keeps_skills_separate():
     from backend.ats import review_resume
     text = ('Candidate Name\nProjects\nSales prediction — Python, scikit-learn\n'
-            'Skills & Interests\nTechnical: SQL, Seaborn, Tableau (Beginner)\nInterests: AI')
+            'Skills & Interests\nTechnical: SQL, Deep Learning, Seaborn, Tableau \n(Beginner)\nInterests: AI')
     job = 'Data science internship with data visualization, descriptive statistics and communication skills'
     payload = website.Tailor(text=text, title='Data Science', description=job)
     with patch.object(website, 'GeminiClient') as llm:
@@ -740,6 +740,7 @@ def test_tailor_uses_project_context_and_keeps_skills_separate():
     updated = result['resume']
     assert 'Data science project using Python, scikit-learn' in updated
     assert 'Data visualization tools: Seaborn, Tableau (Beginner)' in updated
+    assert 'SQL, Deep Learning' in updated
     assert 'Interests: AI' in updated and 'statistics' not in updated
     scores = result['comparison']
     assert scores['tailored']['compatibility'] > scores['original']['compatibility']
