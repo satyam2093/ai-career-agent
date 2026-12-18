@@ -4,6 +4,7 @@ import os
 import hmac
 import threading
 from backend.public_cache import PublicCache
+from backend.tailoring import clarify_evidence
 import json
 import re
 import requests
@@ -733,8 +734,6 @@ def _proofread_experience(section):
 @app.post('/api/resume/tailor')
 def tailor(payload: Tailor, user=Depends(current_user)):
     llm = GeminiClient()
-    if llm.model is None:
-        raise HTTPException(503, "Resume tailoring requires GEMINI_API_KEY on the server.")
     # The model may only
     # suggest an ordering of whole sections; it cannot rewrite resume claims.
     section_heading = re.compile(r'^\s*(?:education|(?:work\s+|professional\s+)?experience|projects|(?:technical\s+)?skills(?:\s*(?:&|and)\s*interests)?|certifications|achievements|publications|volunteering|languages|interests)\s*:?[ \t]*$', re.I)
@@ -754,9 +753,9 @@ def tailor(payload: Tailor, user=Depends(current_user)):
                   'resume_preamble': ''.join(preamble), 'sections': source_sections,
                   'job_title': payload.title, 'company': payload.company,
                   'job_description': payload.description}))
-    result = llm.ask_json(prompt)
+    result = llm.ask_json(prompt) if llm.model is not None else None
     if not isinstance(result, dict):
-        raise HTTPException(502, "Resume tailoring is temporarily unavailable. Please try again.")
+        result = {}
     order = result.get('section_order')
     valid_order = (isinstance(order, list) and all(type(i) is int for i in order)
                    and sorted(order) == list(range(len(source_sections))))
@@ -786,12 +785,20 @@ def tailor(payload: Tailor, user=Depends(current_user)):
         if revised != section:
             prioritized[index] = (revised, True)
             edited.append(note)
+    def summary(text):
+        review = review_resume(text, payload.description)
+        return {key: review[key] for key in ('score', 'compatibility', 'coverage', 'technical',
+                                              'experience', 'requirements', 'eligibility')}
+    original = summary(payload.text)
+    clarified, notes = clarify_evidence([item[0] for item in prioritized], original['requirements'])
+    if notes:
+        edited.append('Clarified existing evidence using job terminology.')
     if order == list(range(len(source_sections))) and not did_prioritize and not edited:
         resume = payload.text
         changes = ['Kept your original wording and section order.']
     else:
         resume = '\n\n'.join(part for part in [''.join(preamble).strip('\r\n'),
-                                                *(prioritized[i][0] for i in order)] if part)
+                                                *(clarified[i] for i in order)] if part)
         changes = []
         if order != list(range(len(source_sections))):
             changes.append('Reordered existing sections for this job.')
@@ -802,12 +809,12 @@ def tailor(payload: Tailor, user=Depends(current_user)):
             changes.append('Kept the original wording and qualifications.')
     gaps = result.get('gaps')
     gaps = [item[:500] for item in gaps[:10] if isinstance(item, str) and item.strip()] if isinstance(gaps, list) else []
-    def summary(text):
-        review = review_resume(text, payload.description)
-        return {key: review[key] for key in ('score', 'compatibility', 'coverage', 'technical',
-                                              'experience', 'requirements', 'eligibility')}
+    tailored = summary(resume)
+    if notes:
+        # Avoid obsolete model suggestions about labels now made explicit.
+        gaps = [row['skill'] for row in tailored['requirements'] if row['level'] == 'Missing']
     return {'resume': resume, 'changes': changes, 'gaps': gaps,
-            'comparison': {'original': summary(payload.text), 'tailored': summary(resume)},
+            'comparison': {'original': original, 'tailored': tailored, 'notes': notes},
             'highlights': highlights}
 
 app.mount('/', StaticFiles(directory=str(Path(__file__).resolve().parent.parent / 'frontend'), html=True), name='frontend')

@@ -726,3 +726,36 @@ def test_pdf_project_title_and_hierarchy():
         assert all('bold' in s['font'].lower() for s in spans[:3])
         assert 'bold' not in spans[3]['font'].lower()
         assert 'Demand Forecast — Python, SQL' in doc[0].get_text().replace('\xa0', ' ')
+
+
+def test_tailor_uses_project_context_and_keeps_skills_separate():
+    from backend.ats import review_resume
+    text = ('Candidate Name\nProjects\nSales prediction — Python, scikit-learn\n'
+            'Skills & Interests\nTechnical: SQL, Seaborn, Tableau (Beginner)\nInterests: AI')
+    job = 'Data science internship with data visualization, descriptive statistics and communication skills'
+    payload = website.Tailor(text=text, title='Data Science', description=job)
+    with patch.object(website, 'GeminiClient') as llm:
+        llm.return_value.model = None
+        result = website.tailor(payload, user=USER)
+    updated = result['resume']
+    assert 'Data science project using Python, scikit-learn' in updated
+    assert 'Data visualization tools: Seaborn, Tableau (Beginner)' in updated
+    assert 'Interests: AI' in updated and 'statistics' not in updated
+    scores = result['comparison']
+    assert scores['tailored']['compatibility'] > scores['original']['compatibility']
+    assert scores['tailored']['compatibility'] == review_resume(updated, job)['compatibility']
+    assert {r['skill']: r['level'] for r in scores['tailored']['requirements']}['Data visualization'] == 'Listed'
+
+
+def test_tailor_keeps_hardware_scope_and_never_promotes_learning():
+    from backend.tailoring import clarify_evidence
+    sections = ['Experience\n• Assisted with a dashboard that connects to an ESP32.\nLearnt Arduino.']
+    reqs = [{'skill': s, 'level': 'Missing'} for s in ['Embedded systems', 'Firmware', 'PCB design', 'Data science', 'Data visualization']]
+    updated, notes = clarify_evidence(sections, reqs)
+    assert updated[0] == sections[0].replace('• Assisted', '• Embedded systems project: Assisted')
+    assert len(notes) == 1
+    ambiguous = ['Experience\nLearnt how to connect to an ESP32.',
+                 'Projects\nPlanned prediction — Python, scikit-learn',
+                 'Skills\nTechnical: Learning Python, Tableau',
+                 'Projects\nForecast — Python\nSeparate project — scikit-learn']
+    assert clarify_evidence(ambiguous, reqs) == (ambiguous, [])

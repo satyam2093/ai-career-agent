@@ -124,9 +124,17 @@ function renderFit(root, data, original) {
   panel.append(list, el('p', 'Eligibility is separate from your scores. Verify current location, availability and any additional requirements with the employer.'));
   root.append(panel);
 }
-function showComparison(data) {
+function showComparison(data, notes = []) {
   comparison.replaceChildren();
   renderFit(comparison, data, comparisonSource.original);
+  if (notes.length) {
+    const evidence = el('div', '', 'fit-panel');
+    evidence.append(el('h4', 'Wording to review'));
+    const list = el('ul');
+    for (const [label, source] of notes) list.append(el('li', label + ' — based on ' + source));
+    evidence.append(list, el('p','These labels describe existing work or tools. Edit any wording that goes beyond what you did, then recheck the draft.'));
+    comparison.append(evidence);
+  }
   comparison.hidden = false;
 }
 $('tailored').addEventListener('input', () => {
@@ -343,7 +351,7 @@ function tailor(job, button) {
     $('tailor-info').textContent = [data.changes?.length ? 'Changes: ' + data.changes.join('; ') : '', data.highlights?.skills?.length ? 'Relevant skills from your resume: ' + data.highlights.skills.join(', ') : '', data.highlights?.projects?.length ? 'Relevant projects from your resume:\n' + data.highlights.projects.join('\n') : '', data.gaps?.length ? 'Requirements to review: ' + data.gaps.join('; ') : ''].filter(Boolean).join('\n');
     comparisonSource = data.comparison ? {original:data.comparison.original, description} : null;
     comparison.hidden = true;
-    if (comparisonSource) showComparison(data.comparison.tailored);
+    if (comparisonSource) showComparison(data.comparison.tailored, data.comparison.notes);
     $('tailor-section').hidden = false; $('tailor-section').scrollIntoView({behavior:'smooth'});
   }, 'Tailoring resume…');
 }
