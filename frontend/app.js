@@ -1,4 +1,4 @@
-// Set this to the separately hosted Job Scout API URL when deploying the static site.
+import {paidDashboard} from './dashboard.js';
 const API_BASE = window.JOB_SCOUT_API || '';
 const $ = id => document.getElementById(id);
 let searchController;
@@ -16,22 +16,33 @@ function handleVerification() {
   $('account').scrollIntoView();
 }
 handleVerification();
+const dashboard = paidDashboard(API_BASE, () => token);
 async function loadProfile() {
   const response = await fetch(API_BASE + '/api/account/profile', {headers:{Authorization:'Bearer ' + token}});
-  if (!response.ok) throw Error('Please sign in again.');
+  if (response.status === 401) {
+    sessionStorage.removeItem('job_scout_token');
+    token = '';
+    dashboard.unavailable();
+    throw Error('Your session expired. Please sign in again.');
+  }
+  if (!response.ok) throw Error('Profile unavailable. Please retry shortly.');
   const profile = await response.json();
   $('auth-form').hidden = true; $('signed-in').hidden = false; $('account-email').textContent = 'Signed in as ' + profile.email;
   $('resume').value = profile.resume; $('role').value = profile.role; $('location').value = profile.location; $('alerts').checked = profile.alerts_enabled;
   $('ats-results').hidden = true; $('ats-editor').hidden = true;
   $('alerts-section').hidden = false;
   $('alerts-nav').href = '#alerts-section';
+  dashboard.refresh();
   await loadAlerts().catch(error => { $('alerts-status').textContent = error.message; });
 }
 $('signup').onclick = () => run($('signup'), $('account-status'), async () => { const data = await api('/api/account/signup', {email:$('email').value, password:$('password').value}); $('account-status').textContent = data.message; }, 'Creating account…');
-$('login').onclick = () => run($('login'), $('account-status'), async () => { const data = await api('/api/account/login', {email:$('email').value, password:$('password').value}); token = data.access_token; sessionStorage.setItem('job_scout_token', token); await loadProfile(); $('password').value = ''; $('account-status').textContent = 'Signed in.'; }, 'Signing in…');
-$('logout').onclick = () => { searchController?.abort(); $('jobs').replaceChildren(); $('count').textContent = ''; $('status').textContent = ''; sessionStorage.removeItem('job_scout_token'); token = ''; $('auth-form').hidden = false; $('signed-in').hidden = true; $('alerts-section').hidden = true; $('alerts-nav').href = '#account'; $('alerts-list').replaceChildren(); $('resume').value = ''; $('role').value = ''; $('ats-results').hidden = true; $('ats-editor').hidden = true; $('ats-resume').value = ''; $('account-status').textContent = 'Signed out.'; };
-$('save-profile').onclick = () => run($('save-profile'), $('account-status'), async () => { await api('/api/account/profile', {resume:$('resume').value, role:$('role').value, location:$('location').value, alerts_enabled:$('alerts').checked}); $('account-status').textContent = 'Profile and preferences saved.'; }, 'Saving profile…');
-if (token) loadProfile().catch(() => { searchController?.abort(); $('jobs').replaceChildren(); $('count').textContent = ''; $('status').textContent = ''; sessionStorage.removeItem('job_scout_token'); token = ''; $('account-status').textContent = 'Your session expired. Please sign in again.'; });
+$('login').onclick = () => run($('login'), $('account-status'), async () => { const data = await api('/api/account/login', {email:$('email').value, password:$('password').value}); dashboard.reset(); token = data.access_token; sessionStorage.setItem('job_scout_token', token); await loadProfile(); $('password').value = ''; $('account-status').textContent = 'Signed in.'; }, 'Signing in…');
+$('logout').onclick = () => { dashboard.reset(); searchController?.abort(); $('jobs').replaceChildren(); $('count').textContent = ''; $('status').textContent = ''; sessionStorage.removeItem('job_scout_token'); token = ''; $('auth-form').hidden = false; $('signed-in').hidden = true; $('alerts-section').hidden = true; $('alerts-nav').href = '#account'; $('alerts-list').replaceChildren(); $('resume').value = ''; $('role').value = ''; $('ats-results').hidden = true; $('ats-editor').hidden = true; $('ats-resume').value = ''; $('account-status').textContent = 'Signed out.'; };
+$('save-profile').onclick = () => run($('save-profile'), $('account-status'), async () => { await api('/api/account/profile', {resume:$('resume').value, role:$('role').value, location:$('location').value, alerts_enabled:$('alerts').checked}); dashboard.reset(); dashboard.refresh(); $('account-status').textContent = 'Profile and preferences saved.'; }, 'Saving profile…');
+if (token) loadProfile().catch(error => {
+  dashboard.unavailable();
+  $('account-status').textContent = error.message;
+});
 async function loadAlerts() {
   const response = await fetch(API_BASE + '/api/alerts', {headers:{Authorization:'Bearer ' + token}});
   if (!response.ok) throw Error('Could not load daily matches.');
@@ -140,6 +151,10 @@ $('search').onclick = () => run($('search'), $('status'), async () => {
       const link = el('a', ' Search ' + name + ' ↗'); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; $('status').append(link);
     }
   });
+  if (controller.signal.aborted) return;
+  if (payload.location.trim().toLowerCase() === 'india' && /\bintern(?:ship|ships)?\b/i.test(payload.role)) {
+    dashboard.updateFromSearch(data.jobs);
+  }
   $('count').textContent = data.jobs.length + ' OPPORTUNITIES FOUND'; renderJobs(data.jobs, cards);
 }, 'Finding matching jobs…');
 function el(tag, text, cls) { const node = document.createElement(tag); node.textContent = text; if (cls) node.className = cls; return node; }

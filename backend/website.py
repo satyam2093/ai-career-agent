@@ -392,7 +392,35 @@ def prefetch_internships():
         _warmup_lock.release()
 
 
-def search_events(payload, reuse_public=False):
+def dashboard_matches(profile):
+    """Reuse cached feeds and deterministic matching, without an extra AI call."""
+    role = profile['role'].strip()
+    if (not re.search(r'\bintern(?:ship|ships)?\b', role, re.I)
+            or profile['location'].strip().lower() != 'india'
+            or len(profile['resume'].strip()) < 30):
+        return {'state': 'setup', 'jobs': []}
+    payload = Search(text=profile['resume'], role=role, location='India')
+    for event in search_events(payload, reuse_public=True, dashboard=True):
+        if event['type'] == 'ranking':
+            cards = []
+            for job in event['jobs']:
+                if (job.get('location_status') != 'confirmed' or not job['shared_terms']
+                        or pay_priority(job) != 2 or not job.get('deadline')):
+                    continue
+                cards.append({key: job[key] for key in
+                              ('title', 'company', 'location', 'stipend', 'deadline', 'duration', 'link')})
+                if len(cards) == 6:
+                    break
+            return {'state': 'ready' if cards else 'empty', 'jobs': cards}
+
+
+@app.get('/api/jobs/dashboard')
+def dashboard(response: Response, user=Depends(current_user)):
+    response.headers['Cache-Control'] = 'private, no-store'
+    return dashboard_matches(read_profile(user))
+
+
+def search_events(payload, reuse_public=False, dashboard=False):
     scraper = ScoutScraper()
     internships = bool(re.search(r'\bintern(?:ship|ships)?\b', payload.role, re.I))
     def internshala(keyword):
@@ -417,6 +445,9 @@ def search_events(payload, reuse_public=False):
             sources['Internshala · Python'] = lambda: internshala('python')
         if any(contains(resume_text, skill) for skill in ('data science', 'machine learning', 'analytics', 'sql')):
             sources['Internshala · Data science'] = lambda: internshala('data science')
+    if dashboard:
+        # Reuse only the internship feeds warmed on login. Full search still checks all boards.
+        sources = {name: call for name, call in sources.items() if name.startswith('Internshala')}
     def fetch(item):
         name, call = item
         try:
@@ -473,6 +504,8 @@ def search_events(payload, reuse_public=False):
                         'source', 'stipend', 'duration', 'deadline')}
                     if not job['stipend'] and isinstance(raw.get('salary'), str):
                         job['stipend'] = raw['salary'][:200]
+                    if dashboard and pay_priority(job) != 2:
+                        continue
                     if (checks < 30 and link.startswith(('https://internshala.com/internship/detail/',
                                                         'https://www.internshala.com/internship/detail/'))
                             and match(job, payload.text, payload.role, payload.location) is not None):
@@ -494,6 +527,8 @@ def search_events(payload, reuse_public=False):
 
     ranked.sort(key=lambda item: (priority(item[1]), item[0]), reverse=True)
     yield {'type': 'ranking', 'jobs': [job for _, job in ranked[:50]]}
+    if dashboard:
+        return
     # Limit the Gemini request and share only skills, not contact details or the resume.
     candidates = [job for _, job in ranked[:30]]
     ranking_method = 'skills'

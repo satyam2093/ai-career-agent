@@ -624,3 +624,24 @@ def test_inflight_cache_shares_one_fetch():
         second = pool.submit(cache.get, 'job', lambda: 'duplicate', bool)
         release.set()
         assert first.result() == second.result() == 'paid'
+
+
+def test_dashboard_no_ai_private_profile_and_public_fields_only():
+    profile = dict(role='Intern', location='India', resume='Python SQL data science private-email@example.org')
+    paid = dict(title='Python', company='Example', location='India', description='Python internship',
+                stipend='INR 8000', duration='3 months', deadline='10 Jan 2099',
+                link='https://internshala.com/internship/detail/python')
+    jobs = [paid, dict(paid, stipend='Unpaid', link=paid['link']+'-free'),
+            dict(paid, location='Remote', link=paid['link']+'-unknown'),
+            dict(paid, deadline='10 Jan 2020', link=paid['link']+'-expired')]
+    with patch.object(website, 'read_profile', return_value=profile), \
+         patch.object(website, '_internship_feed', return_value=(jobs, 'OK')), \
+         patch.object(website, 'enrich', side_effect=lambda job: job), \
+         patch.object(website, 'GeminiClient') as llm:
+        result = client.get('/api/jobs/dashboard')
+        assert result.status_code == 200
+        assert 'no-store' in result.headers['cache-control']
+        assert 'private-email' not in result.text
+        assert result.json()['jobs'] == [{k:v for k,v in paid.items() if k != 'description'}]
+        llm.assert_not_called()
+    assert website.dashboard_matches(dict(profile, resume=''))['state'] == 'setup'
