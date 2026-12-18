@@ -6,6 +6,7 @@ import json
 import re
 import urllib.parse
 from bs4 import BeautifulSoup
+from selectolax.lexbor import LexborHTMLParser
 from typing import List, Dict, Any
 
 logger = logging.getLogger(__name__)
@@ -14,17 +15,17 @@ def internship_card_fields(card):
     """Extract labelled fields from one Internshala internship card."""
     result = {}
     labels = {'stipend': 'stipend', 'duration': 'duration', 'apply by': 'deadline'}
-    for item in card.select('.other_detail_item'):
-        heading, body = item.select_one('.item_heading'), item.select_one('.item_body')
+    for item in card.css('.other_detail_item'):
+        heading, body = item.css_first('.item_heading'), item.css_first('.item_body')
         if heading and body:
-            key = labels.get(' '.join(heading.stripped_strings).lower())
-            value = ' '.join(body.stripped_strings)
+            key = labels.get(heading.text(separator=' ', strip=True).lower())
+            value = body.text(separator=' ', strip=True)
             if key and value:
                 result[key] = value[:200]
     if 'stipend' not in result:
-        stipend = card.select_one('.stipend')
+        stipend = card.css_first('.stipend')
         if stipend:
-            result['stipend'] = ' '.join(stipend.stripped_strings)[:200]
+            result['stipend'] = stipend.text(separator=' ', strip=True)[:200]
     return result
 
 class ScoutScraper:
@@ -307,29 +308,27 @@ class ScoutScraper:
             try:
                 r = requests.get(url, headers=self.headers, timeout=10)
                 if r.status_code == 200:
-                    soup = BeautifulSoup(r.text, 'html.parser')
-                    cards = soup.find_all('div', class_='individual_internship') or soup.find_all('div', class_='job-internship-card')
+                    soup = LexborHTMLParser(r.text)
+                    cards = soup.css('div.individual_internship') or soup.css('div.job-internship-card')
                     for card in cards:
-                        title_elem = card.find('a', class_='job-title-href')
-                        company_elem = card.find('p', class_='company-name') or card.find('div', class_='company_name') or card.find('p')
-                        
+                        title_elem = card.css_first('a.job-title-href')
+                        company_elem = card.css_first('p.company-name') or card.css_first('div.company_name') or card.css_first('p')
                         if not title_elem:
                             continue
-                        
-                        title = title_elem.get_text().strip()
-                        company = company_elem.get_text().strip() if company_elem else "Unknown Company"
-                        raw_link = title_elem.get('href', '')
+                        title = title_elem.text(strip=True)
+                        company = company_elem.text(strip=True) if company_elem else "Unknown Company"
+                        raw_link = title_elem.attributes.get('href') or ''
                         link = "https://internshala.com" + raw_link if raw_link.startswith('/') else raw_link or url
-                        
+
                         if link in seen_links:
                             continue
                         seen_links.add(link)
                         
-                        loc_elem = card.find('div', class_='locations') or card.find('a', class_='location_link')
-                        loc = loc_elem.get_text().strip() if loc_elem else "Location unspecified"
+                        loc_elem = card.css_first('div.locations') or card.css_first('a.location_link')
+                        loc = loc_elem.text(separator=' ', strip=True) if loc_elem else "Location unspecified"
                         
-                        stipend_elem = card.find('span', class_='stipend') or card.find('span', class_='salary')
-                        stipend = stipend_elem.get_text().strip() if stipend_elem else "Not specified"
+                        stipend_elem = card.css_first('span.stipend') or card.css_first('span.salary')
+                        stipend = stipend_elem.text(separator=' ', strip=True) if stipend_elem else "Not specified"
                         
                         jobs.append({
                             "title": title,

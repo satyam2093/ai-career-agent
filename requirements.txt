@@ -11,3 +11,4 @@ pydantic==2.10.2
 beautifulsoup4>=4.12,<5
 psycopg2-binary>=2.9,<3
 tzdata>=2024.1
+selectolax==0.4.13

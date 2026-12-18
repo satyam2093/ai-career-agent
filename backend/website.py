@@ -7,7 +7,7 @@ from backend.public_cache import PublicCache
 import json
 import re
 import requests
-from bs4 import BeautifulSoup, SoupStrainer
+from selectolax.lexbor import LexborHTMLParser
 from backend.matching import pay_priority, is_internship, expired
 from urllib.parse import urlparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
@@ -62,9 +62,9 @@ def _structured_india_scope(soup, job):
                 postings.append(value)
             if '@graph' in value:
                 collect(value['@graph'])
-    for script in soup.select('script[type="application/ld+json"]'):
+    for script in soup.css('script[type="application/ld+json"]'):
         try:
-            collect(json.loads(script.string or script.get_text()))
+            collect(json.loads(script.text()))
         except (ValueError, TypeError):
             continue
     if len(postings) != 1:
@@ -95,21 +95,22 @@ def _verify_remote_india(job):
             body.extend(chunk)
             if len(body) > 1024 * 1024:
                 return job
-        # Avoid constructing the full navigation and footer on each detail page.
-        soup = BeautifulSoup(bytes(body), 'html.parser', parse_only=SoupStrainer(['div', 'script']))
-        card = soup.select_one('#details_container .detail_view .individual_internship, .details_container .individual_internship')
+        soup = LexborHTMLParser(bytes(body))
+        card = soup.css_first('#details_container .detail_view .individual_internship, .details_container .individual_internship')
         if card:
             job = {**job, **internship_card_fields(card)}
         # Avoid navigation, unrelated postings and footer text as eligibility evidence.
-        details = soup.select_one('#internship_details, .internship_details, .internship_details_container')
+        details = soup.css_first('#internship_details, .internship_details, .internship_details_container')
         if details:
-            for promo in details.select('.training_skills, .training_link, .trainings_container, .training_container'):
-                promo.decompose()
-            text = details.get_text('\n', strip=True)[:16000]
+            details.strip_tags(['style', 'script'])
+            for selector in ('.training_skills', '.training_link', '.trainings_container', '.training_container'):
+                while (promo := details.css_first(selector)) is not None:
+                    promo.decompose()
+            text = details.text(separator='\n', strip=True)[:16000]
             text = re.split(r'(?im)^(?:Number of openings|Candidate sign up|Sign up/ Login with Google|Apply now)\s*$', text, maxsplit=1)[0].strip()
             text = re.sub(r'Earn certifications in these skills.*?(?=Who can apply|Other requirements|Perks|\Z)', '', text, flags=re.I | re.S)
-            criteria = details.select_one('.who_can_apply')
-            eligibility = criteria.get_text(' ', strip=True)[:1200] if criteria else ''
+            criteria = details.css_first('.who_can_apply')
+            eligibility = criteria.text(separator=' ', strip=True)[:1200] if criteria else ''
             updated = {**job, 'description': text or job['description'],
                        'eligibility_text': eligibility}
             if _structured_india_scope(soup, job):

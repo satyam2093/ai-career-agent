@@ -591,6 +591,21 @@ def test_public_cache_expires_evicts_and_retries():
         assert cache.get('c', lambda: [3], bool) == [3]
 
 
+def test_prefetch_extracts_public_pay_and_link():
+    markup = """<div class="individual_internship">
+      <a class="job-title-href" href="/internship/detail/python">Python</a>
+      <p class="company-name">Example</p><div class="locations">India</div>
+      <span class="stipend">₹ 12,000/month</span></div>"""
+    with patch('jobs.scout_scraper.requests.get') as get:
+        get.return_value.status_code = 200
+        get.return_value.text = markup
+        jobs, status = ScoutScraper()._scrape_internshala('python', 'India', internships_only=True)
+    assert status == 'OK'
+    assert jobs[0]['link'] == 'https://internshala.com/internship/detail/python'
+    assert jobs[0]['stipend'] == '₹ 12,000/month'
+    assert jobs[0]['location'] == 'India'
+
+
 def test_inflight_cache_shares_one_fetch():
     from backend.public_cache import PublicCache
     from threading import Event
