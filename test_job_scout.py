@@ -125,7 +125,9 @@ def test_profile_is_private_and_alerts_require_profile():
     assert client.post('/api/account/profile', json=data).status_code == 200
     assert client.get('/api/account/profile').json()['resume'] == data['resume']
     website.app.dependency_overrides[accounts.current_user] = lambda: {**USER, 'id': 'other-user'}
-    assert client.get('/api/account/profile').json()['resume'] == ''
+    with patch.object(website, 'prefetch_internships') as warm:
+        assert client.get('/api/account/profile').json()['resume'] == ''
+        warm.assert_called_once_with()
 
 def test_pdf_download_uses_edited_text_and_handles_multiple_pages():
     import fitz
@@ -488,7 +490,7 @@ def test_paid_first_and_india_exclusions():
 
 def test_cache_is_public_and_does_not_mutate_results():
     job = {'link': 'https://internshala.com/internship/detail/cache', 'title': 'Python Intern'}
-    with patch.object(website, '_verify_remote_india', return_value={'stipend': 'INR 8000'}) as verify:
+    with patch.object(website, '_verify_remote_india', return_value={'stipend': 'INR 8000', 'description': 'Python'}) as verify:
         first = website.enrich(job)
         first['shared_terms'] = ['sql']
         assert 'shared_terms' not in website.enrich(job)
@@ -547,3 +549,61 @@ def test_stream_endpoint_uses_private_newline_delimited_json():
         assert response.status_code == 200
         assert 'no-store' in response.headers['cache-control']
         assert [json.loads(line) for line in response.iter_lines()] == events
+
+
+def test_prefetch_public_paid_only_and_reuse():
+    from backend.public_cache import PublicCache
+    base = 'https://internshala.com/internship/detail/'
+    paid = dict(title='Python Intern', link=base+'paid', stipend='INR 12000')
+    rows = [dict(paid, link=base+'unpaid', stipend='Unpaid'),
+            dict(paid, link=base+'expired', deadline='2020-01-01'),
+            dict(paid, link='https://example.com/other'), paid]
+    with patch.object(website, '_feeds', PublicCache(8, 300)), \
+         patch.object(website, '_postings', PublicCache(256, 600)), \
+         patch.object(website.ScoutScraper, '_scrape_internshala', return_value=(rows, 'OK')) as scrape, \
+         patch.object(website, '_verify_remote_india', return_value={'description': 'Python required'}) as verify:
+        website.prefetch_internships()
+        assert {call.args[0] for call in scrape.call_args_list} == {'intern', 'python', 'data science'}
+        assert website._internship_feed('python')[0] == rows
+        assert scrape.call_count == 3
+        result = website.enrich(dict(paid, shared_terms=['python']))
+        assert result['description'] == 'Python required'
+        assert 'shared_terms' not in website.enrich(paid)
+        verify.assert_called_once_with(dict(link=paid['link'], title=paid['title'], description=''))
+
+
+def test_public_cache_expires_evicts_and_retries():
+    from backend.public_cache import PublicCache
+    cache = PublicCache(1, 30)
+    with patch('backend.public_cache.monotonic', return_value=10) as clock:
+        assert not cache.get('a', lambda: [], bool)
+        assert cache.peek('a') is None
+        assert cache.get('a', lambda: [1], bool) == [1]
+        clock.return_value = 39
+        assert cache.peek('a') == [1]
+        clock.return_value = 40
+        assert cache.peek('a') is None
+        cache.get('a', lambda: [1], bool)
+        cache.get('b', lambda: [2], bool)
+        assert cache.peek('a') is None
+        with pytest.raises(ValueError):
+            cache.get('c', lambda: int('bad'), bool)
+        assert cache.get('c', lambda: [3], bool) == [3]
+
+
+def test_inflight_cache_shares_one_fetch():
+    from backend.public_cache import PublicCache
+    from threading import Event
+    from concurrent.futures import ThreadPoolExecutor
+    started, release = Event(), Event()
+    cache = PublicCache(2, 10)
+    def fetch():
+        started.set()
+        release.wait(3)
+        return 'paid'
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(cache.get, 'job', fetch, bool)
+        assert started.wait(2)
+        second = pool.submit(cache.get, 'job', lambda: 'duplicate', bool)
+        release.set()
+        assert first.result() == second.result() == 'paid'

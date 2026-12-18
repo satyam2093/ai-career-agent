@@ -3,15 +3,14 @@ from __future__ import annotations
 import os
 import hmac
 import threading
-from functools import lru_cache
-from time import monotonic
+from backend.public_cache import PublicCache
 import json
 import re
 import requests
 from bs4 import BeautifulSoup, SoupStrainer
 from backend.matching import pay_priority, is_internship, expired
 from urllib.parse import urlparse
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from fastapi.responses import StreamingResponse
 from pathlib import Path
 
@@ -121,13 +120,18 @@ def _verify_remote_india(job):
         pass
     return job
 
-@lru_cache(maxsize=256)
-def _posting(link, title, window):
-    # Cache public listing data only. Never cache a resume, session or match.
-    return _verify_remote_india({'link': link, 'title': title, 'description': ''})
+_postings = PublicCache(limit=256, ttl=600)
+_feeds = PublicCache(limit=8, ttl=300)
+_warmup_lock = threading.Lock()
+_feed_names = ('data science', 'python', 'intern')
+
+def _posting(link, title):
+    return _postings.get((link, title), lambda: _verify_remote_india(
+        {'link': link, 'title': title, 'description': ''}),
+        cacheable=lambda result: bool(result.get('description')))
 
 def enrich(job):
-    fields = _posting(job['link'], job['title'], int(monotonic() // 600))
+    fields = _posting(job['link'], job['title'])
     return {**job, **{k: v for k, v in fields.items() if v}}
 
 def alert_payload(row):
@@ -167,8 +171,13 @@ def login(payload: Credentials):
     return {'access_token': result.get('access_token'), 'refresh_token': result.get('refresh_token')}
 
 @app.get('/api/account/profile')
-def get_profile(user=Depends(current_user)):
-    return read_profile(user)
+def get_profile(background_tasks: BackgroundTasks, user=Depends(current_user)):
+    profile = read_profile(user)
+    if (profile['location'].strip().lower() == 'india'
+            and profile['role'].strip().lower() in {'', 'intern', 'internship', 'internships'}):
+        if any(_feeds.peek(name) is None for name in _feed_names):
+            background_tasks.add_task(prefetch_internships)
+    return profile
 
 @app.post('/api/account/profile')
 def update_profile(payload: ProfileInput, user=Depends(current_user)):
@@ -347,13 +356,39 @@ def stream_search(payload: Search, user=Depends(current_user)):
                                       'X-Accel-Buffering': 'no'})
 
 
-@lru_cache(maxsize=24)
-def _internship_feed(keyword, window):
-    # Only standard public India feeds, never arbitrary user input or resumes.
-    jobs, status = ScoutScraper()._scrape_internshala(keyword, 'India', internships_only=True)
-    if not jobs:
-        raise ValueError(status)
-    return jobs, status
+def _internship_feed(keyword):
+    if keyword not in _feed_names:
+        raise ValueError('Unsupported public feed')
+    return _feeds.get(keyword, lambda: ScoutScraper()._scrape_internshala(
+        keyword, 'India', internships_only=True), cacheable=lambda result: bool(result[0]))
+
+
+def prefetch_internships():
+    """Warm a bounded set of public listings after login, without a polling loop."""
+    if not _warmup_lock.acquire(blocking=False):
+        return
+    try:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            feeds = [pool.submit(_internship_feed, keyword) for keyword in _feed_names]
+            seen = set()
+            for future in as_completed(feeds):
+                try:
+                    jobs, _ = future.result()
+                except Exception:
+                    continue
+                count = 0
+                for job in jobs:
+                    link = job.get('link', '')
+                    if (link in seen or not link.startswith('https://internshala.com/internship/detail/')
+                            or pay_priority(job) != 2 or expired(job)):
+                        continue
+                    seen.add(link)
+                    pool.submit(_posting, link, job['title'])
+                    count += 1
+                    if count == 4:
+                        break
+    finally:
+        _warmup_lock.release()
 
 
 def search_events(payload, reuse_public=False):
@@ -361,11 +396,9 @@ def search_events(payload, reuse_public=False):
     internships = bool(re.search(r'\bintern(?:ship|ships)?\b', payload.role, re.I))
     def internshala(keyword):
         if (reuse_public and internships and payload.location.strip().lower() == 'india'
-                and keyword.lower() in {'intern', 'internship', 'internships', 'python', 'data science'}):
-            try:
-                return _internship_feed(keyword.lower(), int(monotonic() // 180))
-            except ValueError as exc:
-                return [], str(exc)
+                and keyword.strip().lower() in {*_feed_names, 'internship', 'internships'}):
+            key = keyword.strip().lower()
+            return _internship_feed('intern' if key in {'internship', 'internships'} else key)
         return scraper._scrape_internshala(keyword, payload.location, internships_only=internships)
     # Call source implementations directly: aggregate fallbacks can mislabel their source.
     sources = {
@@ -443,7 +476,11 @@ def search_events(payload, reuse_public=False):
                                                         'https://www.internshala.com/internship/detail/'))
                             and match(job, payload.text, payload.role, payload.location) is not None):
                         checks += 1
-                        pending[details.submit(enrich, job)] = job
+                        fields = _postings.peek((link, job['title']))
+                        if fields:
+                            ready.append({**job, **{k: v for k, v in fields.items() if v}})
+                        else:
+                            pending[details.submit(enrich, job)] = job
                     else:
                         ready.append(job)
             for job in ready:
