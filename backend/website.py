@@ -3,10 +3,13 @@ from __future__ import annotations
 import os
 import hmac
 import threading
+from functools import lru_cache
+from time import monotonic
 import json
 import re
 import requests
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, SoupStrainer
+from backend.matching import pay_priority, is_internship
 from urllib.parse import urlparse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -92,17 +95,21 @@ def _verify_remote_india(job):
             body.extend(chunk)
             if len(body) > 1024 * 1024:
                 return job
-        soup = BeautifulSoup(bytes(body), 'html.parser')
+        # Avoid constructing the full navigation and footer on each detail page.
+        soup = BeautifulSoup(bytes(body), 'html.parser', parse_only=SoupStrainer(['div', 'script']))
         card = soup.select_one('#details_container .detail_view .individual_internship, .details_container .individual_internship')
         if card:
             job = {**job, **internship_card_fields(card)}
         # Avoid navigation, unrelated postings and footer text as eligibility evidence.
         details = soup.select_one('#internship_details, .internship_details, .internship_details_container')
         if details:
-            text = details.get_text(' ', strip=True)[:16000]
+            for promo in details.select('.training_skills, .training_link, .trainings_container, .training_container'):
+                promo.decompose()
+            text = details.get_text('\n', strip=True)[:16000]
+            text = re.sub(r'Earn certifications in these skills.*?(?=Who can apply|Other requirements|Perks|\Z)', '', text, flags=re.I | re.S)
             criteria = details.select_one('.who_can_apply')
             eligibility = criteria.get_text(' ', strip=True)[:1200] if criteria else ''
-            updated = {**job, 'description': (job['description'] + ' ' + text)[:20000],
+            updated = {**job, 'description': text or job['description'],
                        'eligibility_text': eligibility}
             if _structured_india_scope(soup, job):
                 updated['applicant_location_scope'] = 'india'
@@ -113,6 +120,23 @@ def _verify_remote_india(job):
     except requests.RequestException:
         pass
     return job
+
+@lru_cache(maxsize=256)
+def _posting(link, title, window):
+    # Cache public listing data only. Never cache a resume, session or match.
+    return _verify_remote_india({'link': link, 'title': title, 'description': ''})
+
+def enrich(job):
+    fields = _posting(job['link'], job['title'], int(monotonic() // 600))
+    return {**job, **{k: v for k, v in fields.items() if v}}
+
+def alert_payload(row):
+    saved = json.loads(row.shared_terms)
+    if isinstance(saved, list):  # Older alerts stored only the shared terms.
+        saved = {'shared_terms': saved}
+    return dict(saved, title=row.title, company=row.company, location=row.location,
+                source=row.source, description=row.description, link=row.link,
+                created_at=row.created_at.isoformat() + 'Z')
 
 def _run_alerts():
     try:
@@ -155,12 +179,20 @@ def list_alerts(user=Depends(current_user)):
     with Session() as db:
         alerts = db.query(WebsiteAlert).filter_by(user_id=user['id']).order_by(WebsiteAlert.created_at.desc()).limit(100).all()
         profile = db.get(Profile, user['id'])
-        result = [{'title': a.title, 'company': a.company, 'location': a.location, 'source': a.source, 'description': a.description, 'link': a.link, 'shared_terms': json.loads(a.shared_terms), 'created_at': a.created_at.isoformat() + 'Z'} for a in alerts]
-        if profile and profile.location.strip().lower() == 'india':
-            result = [job for job in result if india_eligible(job)]
-            for job in result:
-                job['location_status'] = india_location(job)
-        return {'alerts': result}
+        result = [alert_payload(a) for a in alerts]
+        india = profile and profile.location.strip().lower() == 'india'
+    legacy = [i for i, job in enumerate(result) if 'stipend' not in job and
+              job['link'].startswith('https://internshala.com/internship/detail/')][:10]
+    if legacy:
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            for i, job in zip(legacy, pool.map(enrich, (result[i] for i in legacy))):
+                result[i] = job
+    if india:
+        result = [job for job in result if india_eligible(job)]
+        for job in result:
+            job['location_status'] = india_location(job)
+    result.sort(key=lambda j: (j['created_at'][:10], j.get('location_status') == 'confirmed', pay_priority(j)), reverse=True)
+    return {'alerts': result}
 @app.get('/api/health')
 def health():
     return {"status": "ok"}
@@ -299,12 +331,15 @@ def resume_pdf(payload: Resume, user=Depends(current_user)):
 @app.post('/api/jobs/search')
 def search(payload: Search, user=Depends(current_user)):
     scraper = ScoutScraper()
+    internships = bool(re.search(r'\bintern(?:ship|ships)?\b', payload.role, re.I))
+    def internshala(keyword):
+        return scraper._scrape_internshala(keyword, payload.location, internships_only=internships)
     # Call source implementations directly: aggregate fallbacks can mislabel their source.
     sources = {
         'RemoteOK': lambda: scraper._scrape_remoteok(payload.role),
         'Remotive': lambda: scraper._scrape_remotive(payload.role),
         'LinkedIn': lambda: scraper._scrape_linkedin(payload.role, payload.location),
-        'Internshala': lambda: scraper._scrape_internshala(payload.role, payload.location),
+        'Internshala': lambda: internshala(payload.role),
         'Unstop': lambda: scraper._scrape_unstop(payload.role, payload.location),
         'Indeed': lambda: scraper._scrape_indeed(payload.role, payload.location),
         'Company careers': fetch_company_jobs,
@@ -312,9 +347,9 @@ def search(payload: Search, user=Depends(current_user)):
     if payload.role.strip().lower() in {'intern', 'internship', 'internships'}:
         resume_text = clean(payload.text)
         if contains(resume_text, 'python'):
-            sources['Internshala · Python'] = lambda: scraper._scrape_internshala('python', payload.location)
+            sources['Internshala · Python'] = lambda: internshala('python')
         if any(contains(resume_text, skill) for skill in ('data science', 'machine learning', 'analytics', 'sql')):
-            sources['Internshala · Data science'] = lambda: scraper._scrape_internshala('data science', payload.location)
+            sources['Internshala · Data science'] = lambda: internshala('data science')
     def fetch(item):
         name, call = item
         try:
@@ -323,22 +358,26 @@ def search(payload: Search, user=Depends(current_user)):
         except Exception:
             return name, [], 'Unavailable'
     jobs, statuses, seen = [], {}, set()
-    with ThreadPoolExecutor(max_workers=6) as executor:
+    with ThreadPoolExecutor(max_workers=len(sources)) as executor:
         for name, found, status in executor.map(fetch, sources.items()):
             statuses[name] = str(status)
             for job in found:
                 link = str(job.get('link') or '')
                 if not link.startswith(('https://', 'http://')) or link in seen:
                     continue
+                if internships and not is_internship(job):
+                    continue
                 seen.add(link)
                 jobs.append({k: str(job.get(k) or '')[:20000] for k in ('title', 'company', 'location', 'description', 'link', 'source', 'stipend', 'duration', 'deadline')})
+                if not jobs[-1]['stipend'] and isinstance(job.get('salary'), str):
+                    jobs[-1]['stipend'] = job['salary'][:200]
     # Enrich plausible Internshala internships with details; bounded and parallel.
     checks = [i for i, job in enumerate(jobs)
               if urlparse(job['link']).netloc in {'internshala.com', 'www.internshala.com'}
               and urlparse(job['link']).path.startswith('/internship/detail/')
               and match(job, payload.text, payload.role, payload.location) is not None][:30]
     with ThreadPoolExecutor(max_workers=6) as executor:
-        for i, verified in zip(checks, executor.map(_verify_remote_india, (jobs[i] for i in checks))):
+        for i, verified in zip(checks, executor.map(enrich, (jobs[i] for i in checks))):
             jobs[i] = verified
     ranked = []
     for job in jobs:
@@ -349,7 +388,8 @@ def search(payload: Search, user=Depends(current_user)):
                 job['location_status'] = india_location(job)
             ranked.append((score, job))
     def priority(job):
-        return (internship_tier(job, payload.role), job.get('location_status') == 'confirmed')
+        return (internship_tier(job, payload.role), job.get('location_status') == 'confirmed',
+                pay_priority(job) if internships else 0)
     ranked.sort(key=lambda item: (priority(item[1]), item[0]), reverse=True)
     # Limit the Gemini request and share only skills, not contact details or the resume.
     candidates = [job for _, job in ranked[:30]]
@@ -366,7 +406,7 @@ def search(payload: Search, user=Depends(current_user)):
                       {'role': payload.role, 'location': payload.location, 'skills': skills, 'jobs': batch}))
         try:
             llm = GeminiClient()
-            result = llm.ask_json(prompt, timeout=25) if llm.model is not None else None
+            result = llm.ask_json(prompt, timeout=9) if llm.model is not None else None
             if llm.model is None:
                 ranking_reason = 'AI ranking is not configured.'
             elif result is None:

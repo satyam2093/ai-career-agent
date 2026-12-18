@@ -8,7 +8,17 @@ from backend.matching import clean
 SKILL_ALIASES = {
     'Python': ('python',), 'SQL': ('sql',), 'Java': ('java',),
     'JavaScript': ('javascript', 'java script'), 'React': ('react', 'react.js', 'reactjs'),
-    'MongoDB': ('mongodb', 'mongo db'), 'Machine learning': ('machine learning',),
+    'MongoDB': ('mongodb', 'mongo db'), 'Machine learning': ('machine learning', 'machine-learning', 'ml'),
+    'Artificial intelligence': ('artificial intelligence', 'ai'),
+    'Communication': ('effective communication', 'communication skills', 'written communication', 'verbal communication'),
+    'Data visualization': ('data visualization', 'data visualisation', 'data visualizations'),
+    'Data cleaning': ('data cleaning', 'data cleansing', 'cleaning data', 'clean datasets'),
+    'Descriptive statistics': ('descriptive statistics',),
+    'Model evaluation': ('model evaluation', 'evaluate models', 'model validation'),
+    'Matplotlib': ('matplotlib',), 'Seaborn': ('seaborn',),
+    'Node.js': ('node.js', 'nodejs'), 'TypeScript': ('typescript',),
+    'Docker': ('docker',), 'AWS': ('aws', 'amazon web services'),
+    'PostgreSQL': ('postgresql', 'postgres'), 'MySQL': ('mysql',),
     'Deep learning': ('deep learning',), 'Data science': ('data science',),
     'Data analysis': ('data analysis', 'data analytics'),
     'Computer vision': ('computer vision',), 'NLP': ('nlp', 'natural language processing'),
@@ -31,10 +41,12 @@ def _mentions(text, aliases):
     hits = []
     for line in text.splitlines():
         line = re.sub(r'\s+', ' ', line).strip()
-        lowered = line.casefold()
+        lowered = re.sub(r'https?://\S+|\S+@\S+|\b[\w-]+\.ai\b', lambda m: ' ' * len(m[0]), line.casefold())
         for alias in sorted(aliases, key=len, reverse=True):
             match = re.search(r'(?<![\w])' + re.escape(alias) + r'(?![\w])', lowered)
             if not match:
+                continue
+            if re.match(r'\s+(?:is\s+)?(?:not required|not needed|unnecessary)\b', lowered[match.end():]):
                 continue
             # Avoid treating an explicit absence of a skill as evidence of it.
             prefix = lowered[max(0, match.start() - 55):match.start()]
@@ -77,6 +89,13 @@ def review_resume(text, description=''):
     present = [skill for skill in job_skills if evidence[skill]]
     missing = [skill for skill in job_skills if not evidence[skill]]
     suggestions = []
+    if 'Communication' in missing:
+        suggestions.append('If you presented a project or explained findings, name the audience and what you communicated. Skip this if you did not do it.')
+    if 'Descriptive statistics' in missing:
+        suggestions.append('If you summarized a dataset, mention the measures you used, such as averages or percentiles, in that project.')
+    for skill in present:
+        if all(re.search(r'\b(?:interests?|learnt|learning about|training on)\b', line, re.I) for line in evidence[skill]):
+            suggestions.append(f'{skill} appears in an interest or learning context. Keep that distinction unless you have a specific project to demonstrate it.')
     if present:
         suggestions.append('For this job, consider moving these existing mentions nearer the top: ' + ', '.join(present[:8]) + '. Keep the original context and level, including learning or training.')
     related = []
@@ -100,6 +119,7 @@ def review_resume(text, description=''):
         else:
             formatted.append(line)
     return {'score': sum(check['points'] for check in checks if check['passed']), 'checks': checks,
+            'compatibility': round(100 * len(present) / len(job_skills)) if job_skills else None,
             'word_count': word_count, 'job_supplied': bool(description.strip()),
             'matched_terms': present, 'missing_terms': missing,
             'skill_evidence': [{'skill': skill, 'resume_evidence': evidence[skill][:2]} for skill in present],

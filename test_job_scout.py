@@ -205,10 +205,14 @@ def test_ats_aliases_do_not_confuse_github_with_git_or_javascript_with_java():
 def test_website_alerts_are_private_deduplicated_and_honour_opt_out():
     accounts.save_profile(accounts.ProfileInput(resume='Python and SQL experience building data pipelines.', role='Data Analyst', alerts_enabled=True), USER)
     job = {'title': 'Data Analyst', 'company': 'Example', 'location': 'India', 'source': 'Example', 'description': 'A job description', 'link': 'https://example.com/1', 'shared_terms': ['python']}
+    job.update(stipend='INR 10000', duration='6 months', deadline='11 Jan 2027')
     with patch.object(daily_alerts, 'search', return_value={'jobs': [job, job], 'sources': {'Example': 'OK'}}) as search:
         daily_alerts.run()
         daily_alerts.run()
         assert search.call_count == 1
+        saved = client.get('/api/alerts').json()['alerts'][0]
+        for key in ('shared_terms', 'stipend', 'duration', 'deadline'):
+            assert saved[key] == job[key]
         assert len(client.get('/api/alerts').json()['alerts']) == 1
         website.app.dependency_overrides[accounts.current_user] = lambda: {**USER, 'id': 'other-user'}
         assert client.get('/api/alerts').json()['alerts'] == []
@@ -410,7 +414,7 @@ def test_ai_ranking_uses_skills_only_and_falls_back_on_invalid_output():
         def __init__(self, result): self.result = result
         def ask_json(self, prompt, timeout):
             assert 'private-email@example.com' not in prompt
-            assert timeout == 25
+            assert 0 < timeout <= 10
             return self.result
     with patch.object(website.ScoutScraper, '_scrape_remoteok', return_value=(postings, 'OK')), \
          patch.object(website.ScoutScraper, '_scrape_remotive', return_value=([], 'OK')), \
@@ -459,3 +463,33 @@ def test_search_expands_skills_and_marks_unverified_locations():
     assert [(job['link'], job['location_status']) for job in result['jobs']] == [('https://example.com/india', 'confirmed'), ('https://example.com/remote', 'unverified')]
     assert [result['jobs'][0][field] for field in ('stipend', 'duration', 'deadline')] == ['Unpaid', '1 Month', '16 Jan 2027']
     assert not result['jobs'][1]['stipend']
+
+
+def test_compatibility_counts_only_recognized_mentions():
+    from backend.ats import review_resume
+    resume = 'Skills\nPython, SQL\nInterests: Artificial Intelligence'
+    result = review_resume(resume, 'Python, AI, effective communication and descriptive statistics')
+    assert result['compatibility'] == 50
+    assert result['score'] == review_resume(resume)['score']
+    assert 'Communication' in result['missing_terms']
+    assert review_resume(resume, 'Join Reducate.ai today')['compatibility'] is None
+    assert review_resume(resume, 'Docker')['compatibility'] == 0
+    assert review_resume(resume, 'Docker not required')['compatibility'] is None
+
+
+def test_paid_first_and_india_exclusions():
+    from backend.matching import pay_priority, india_location
+    assert pay_priority({'stipend': '₹ 10,000/month'}) > pay_priority({}) > pay_priority({'stipend': 'Unpaid'})
+    assert pay_priority({'stipend': 'INR 0'}) == 0
+    job = {'location': 'Remote', 'description': 'Open to applicants from India'}
+    assert india_location(job) == 'confirmed'
+    assert india_location(dict(job, eligibility_text='US only')) == 'outside'
+
+
+def test_cache_is_public_and_does_not_mutate_results():
+    job = {'link': 'https://internshala.com/internship/detail/cache', 'title': 'Python Intern'}
+    with patch.object(website, '_verify_remote_india', return_value={'stipend': 'INR 8000'}) as verify:
+        first = website.enrich(job)
+        first['shared_terms'] = ['sql']
+        assert 'shared_terms' not in website.enrich(job)
+        assert verify.call_count == 1

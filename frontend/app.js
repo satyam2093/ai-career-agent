@@ -28,7 +28,9 @@ async function loadAlerts() {
   container.className = 'job-list';
   data.alerts.forEach(job => {
     const card = el('article', '', 'job'); card.append(el('div', job.source || 'Job source', 'source'), el('h3',job.title || 'Untitled role'), el('p',[job.company,job.location].filter(Boolean).join(' · ')), el('p',job.shared_terms.length ? 'Shared resume terms: ' + job.shared_terms.join(', ') : 'Review the listing for relevance.'));
+    listingDetails(card, job);
     if (job.location_status === 'unverified') card.append(el('p', 'Location unverified — check whether applicants in India are eligible.'));
+    if (job.location_evidence) card.append(el('p', job.location_evidence));
     if (/^https?:\/\//i.test(job.link)) { const link = el('a','View job ↗'); link.href = job.link; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link); }
     const button = el('button','Tailor resume ↗'); button.onclick = () => { jobs.push(job); tailor(jobs.length - 1, button); }; card.append(button); container.append(card);
   });
@@ -62,6 +64,12 @@ $('ats-check').onclick = () => run($('ats-check'), $('ats-status'), async () => 
   const data = await api('/api/resume/ats', {text:$('resume').value, description:$('ats-description').value});
   atsDraft = data.formatted_resume;
   $('ats-score').textContent = data.score;
+  $('ats-score').nextElementSibling.textContent = 'ATS structure / 100';
+  const total = data.matched_terms.length + data.missing_terms.length;
+  $('compat-score').textContent = data.compatibility == null ? '—' : data.compatibility + '%';
+  $('compat-note').textContent = !data.job_supplied ? 'Add a job description to compare skills.' :
+    !total ? 'No recognized skills to compare.' :
+    data.matched_terms.length + ' of ' + total + ' recognized job skills mentioned. Includes learning and interests. Proficiency and eligibility are not scored.';
   const list = $('ats-checklist'); list.replaceChildren();
   data.checks.forEach(check => list.append(el('li', (check.passed ? '✓ ' : '○ ') + check.label + ' · ' + (check.passed ? check.points : 0) + '/' + check.points + ' points' + (check.passed ? '' : ' — ' + check.tip))));
   const keywords = $('ats-keywords'); keywords.replaceChildren();
@@ -95,13 +103,35 @@ $('search').onclick = () => run($('search'), $('status'), async () => {
   $('count').textContent = jobs.length + ' OPPORTUNITIES FOUND'; renderJobs();
 }, 'Finding matching jobs…');
 function el(tag, text, cls) { const node = document.createElement(tag); node.textContent = text; if (cls) node.className = cls; return node; }
+function listingDetails(card, job) {
+  const facts = el('dl', '', 'job-facts');
+  for (const [label, value] of [['Stipend / pay', job.stipend], ['Apply by', job.deadline], ['Duration', job.duration]]) {
+    const row = el('div', '');
+    row.append(el('dt', label), el('dd', value || 'Not specified'));
+    facts.append(row);
+  }
+  card.append(facts);
+  if (job.description?.length >= 20) {
+    const details = el('details', '', 'job-description');
+    details.append(el('summary', 'Job description'), el('p', job.description));
+    card.append(details);
+    const check = el('button', 'Check compatibility');
+    check.onclick = () => {
+      $('ats-description').value = job.description;
+      $('ats-description').dispatchEvent(new Event('input'));
+      $('ats-check').click();
+      $('ats').scrollIntoView({behavior:'smooth', block:'start'});
+    };
+    card.append(check);
+  }
+}
 function renderJobs() {
   const container = $('jobs'); container.replaceChildren();
   if (!jobs.length) { container.className = 'empty'; container.append(el('h3','No jobs found this time.'), el('p','Try another role or location. Some sources may be unavailable.')); return; }
   container.className = 'job-list';
   jobs.forEach((job, index) => {
     const card = el('article', '', 'job'); card.append(el('div',job.source || 'Job source','source'), el('h3',job.title || 'Untitled role'), el('p',[job.company, job.location].filter(Boolean).join(' · ')), el('p',job.shared_terms.length ? 'Shared resume terms: ' + job.shared_terms.join(', ') : 'Review the listing for relevance.'));
-    card.append(el('p', 'Stipend: ' + (job.stipend || 'Not specified') + ' · Duration: ' + (job.duration || 'Not specified') + ' · Apply by: ' + (job.deadline || 'Not specified')));
+    listingDetails(card, job);
     if (job.location_status === 'unverified') card.append(el('p', 'Location unverified — check whether applicants in India are eligible.'));
     if (job.location_status === 'confirmed' && /remote|work from home|wfh/i.test(job.location)) card.append(el('p', 'India location supported by the listing. Check all other eligibility requirements.'));
     if (job.location_evidence) card.append(el('p', job.location_evidence));
@@ -115,7 +145,7 @@ function tailor(index, button) {
   run(button, $('status'), async () => {
     const description = job.description && job.description.length >= 20 ? job.description : prompt('This listing did not include a full description. Open the job link and paste its description here:'); if (!description || description.length < 20) throw Error('A job description of at least 20 characters is needed.');
     const data = await api('/api/resume/tailor', {text:$('resume').value, title:job.title, company:job.company, description});
-    $('tailored').value = data.resume; $('selected-job').textContent = job.title + (job.company ? ' · ' + job.company : '');
+    $('tailored').value = data.resume; $('selected-job').textContent = [job.title, job.company, 'Stipend / pay: ' + (job.stipend || 'Not specified'), 'Apply by: ' + (job.deadline || 'Not specified')].filter(Boolean).join(' · ');
     $('tailor-info').textContent = [data.changes?.length ? 'Changes: ' + data.changes.join('; ') : '', data.highlights?.skills?.length ? 'Relevant skills from your resume: ' + data.highlights.skills.join(', ') : '', data.highlights?.projects?.length ? 'Relevant projects from your resume:\n' + data.highlights.projects.join('\n') : '', data.gaps?.length ? 'Requirements to review: ' + data.gaps.join('; ') : ''].filter(Boolean).join('\n');
     $('tailor-section').hidden = false; $('tailor-section').scrollIntoView({behavior:'smooth'});
   }, 'Tailoring resume…');

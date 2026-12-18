@@ -30,7 +30,9 @@ def run():
                         if len(jobs) == 10:
                             break
                 for job in jobs:
-                    db.add(WebsiteAlert(user_id=user_id, link=job['link'], title=job['title'][:200], company=job['company'][:200], location=job['location'][:200], source=job['source'][:100], description=job['description'], shared_terms=json.dumps(job['shared_terms'])))
+                    metadata = {k: job.get(k, '') for k in ('shared_terms', 'stipend', 'duration', 'deadline',
+                                                           'eligibility_text', 'applicant_location_scope', 'location_evidence')}
+                    db.add(WebsiteAlert(user_id=user_id, link=job['link'], title=job['title'][:200], company=job['company'][:200], location=job['location'][:200], source=job['source'][:100], description=job['description'], shared_terms=json.dumps(metadata)))
                     db.add(AlertedJob(user_id=user_id, link=job['link']))
                 # Only mark a successful search; retry if every source failed.
                 if jobs or any(status == 'OK' for status in result.get('sources', {}).values()):

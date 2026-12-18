@@ -288,13 +288,15 @@ class ScoutScraper:
         except Exception as e:
             return [], str(e)
 
-    def _scrape_internshala(self, keyword: str, location: str) -> tuple[List[Dict[str, Any]], str]:
+    def _scrape_internshala(self, keyword: str, location: str, *, internships_only=False) -> tuple[List[Dict[str, Any]], str]:
         """Scrapes Internshala for both internships and fresher jobs."""
         slug = keyword.lower().replace(" ", "-")
         urls = [
             f"https://internshala.com/jobs/keywords-{slug}",
             f"https://internshala.com/internships/keywords-{slug}"
         ]
+        if internships_only:
+            urls = urls[1:]
         if location.lower() in ["remote", "work from home"]:
             urls.append(f"https://internshala.com/internships/work-from-home-{slug}-internships")
         
@@ -433,7 +435,7 @@ class ScoutScraper:
                     
                     # Clean details html
                     details = item.get("details", "")
-                    clean_desc = re.sub(r'<[^>]+>', ' ', details)[:300].strip() if details else f"Unstop Opportunity: {title} at {company}"
+                    clean_desc = re.sub(r'<[^>]+>', ' ', details)[:12000].strip() if details else f"Unstop Opportunity: {title} at {company}"
                     
                     jobs.append({
                         "title": title,
@@ -442,7 +444,9 @@ class ScoutScraper:
                         "salary": "Not specified",
                         "link": link,
                         "description": clean_desc,
-                        "source": "unstop"
+                        "source": "unstop",
+                        "stipend": item.get("stipend") if isinstance(item.get("stipend"), str) else "",
+                        "deadline": str(item.get("end_date") or item.get("registration_end_date") or "")[:10]
                     })
                 return jobs, "OK"
             else:

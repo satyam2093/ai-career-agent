@@ -22,7 +22,11 @@ def india_location(job):
     """Classify location as confirmed, unverified, or outside India."""
     loc = clean(job.get('location', ''))
     title = clean(job.get('title', ''))
-    description = clean(job.get('description', ''))
+    description = clean(job.get('description', '') + ' ' + job.get('eligibility_text', ''))
+    if re.search(r'\b(?:india|indian applicants?)\s+(?:is |are )?(?:excluded|ineligible|not supported)|\b(?:cannot|can.t|unable to)\s+(?:hire|accept applications)\s+(?:in|from)\s+india\b', description):
+        return 'outside'
+    if re.search(r'\b(?:us|u\.s\.|usa|uk|canada|eu|emea)[ -]only\b|\b(?:must|need to) (?:live|reside|be based) in (?:the )?(?:us|uk|eu)\b', loc + ' ' + description):
+        return 'outside'
     if re.search(r'\b(?:not eligible|not available|excluding|except|outside)\b.{0,35}\b(?:india|indian)\b|\b(?:india|indian applicants?)\b.{0,35}\b(?:not eligible|excluded|not available)\b', description):
         return 'outside'
     restriction = r'\b(?:must|only|eligible|based|located|residing|resident|hiring|office|locations?)\b.{0,55}\b' + FOREIGN_PLACES + r'\b'
@@ -35,6 +39,8 @@ def india_location(job):
     if job.get('applicant_location_scope') == 'india':
         return 'confirmed'
     eligibility = clean(job.get('eligibility_text', '')) or description
+    if re.search(r'\b(?:open to|accepting|welcoming)\s+(?:applications?|applicants?|candidates?)\s+(?:based in|from|across)\s+india\b|\b(?:anywhere in india|pan[- ]india|must (?:live|reside|be based) in india)\b', eligibility):
+        return 'confirmed'
     if re.search(r'\b(?:applicants?|candidates?|residents?)\s+(?:who\s+are\s+)?(?:based|located|residing)\s+in\s+india\b|\b(?:applicants?|candidates?|residents?)\s+(?:from|in)\s+india\s+(?:are\s+)?(?:eligible|may apply|can apply)\b|\b(?:open to|hiring in|eligible locations?\s*:)\s+india\b|\b(?:india|indian)\s+(?:based\s+)?(?:applicants?|candidates?|residents?)\s+(?:are\s+)?(?:eligible|may apply|can apply)\b', eligibility):
         return 'confirmed'
     if INDIA_PLACES.search(loc):
@@ -45,6 +51,15 @@ def india_location(job):
 
 def india_eligible(job):
     return india_location(job) != 'outside'
+
+def pay_priority(job):
+    """Prefer explicit pay, then unknown amounts, then explicitly unpaid roles."""
+    pay = clean(job.get('stipend') or job.get('salary') or '').strip()
+    if re.search(r'\b(?:unpaid|un-paid|no stipend|voluntary|without stipend)\b|^(?:₹|\$|inr|rs\.?)?\s*0(?:\.00)?(?:\s*/.*)?$', pay):
+        return 0
+    if re.search(r'\bpaid\b|(?:₹|\$|€|£|\binr\b|\brs\.?|\busd\b)\s*[1-9]', pay):
+        return 2
+    return 1
 
 def internship_tier(job, role):
     if not re.search(r'\bintern(?:ship|ships)?\b', role.lower()):
