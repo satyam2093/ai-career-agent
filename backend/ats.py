@@ -86,7 +86,7 @@ def _eligibility(text, description):
     if modes:
         add('Work arrangement', ' / '.join(modes))
     for label, pattern in [
-        ('Start window', r'\b(?:can |must )?start (?:the internship )?(?:between|by|from|on) [^\n.]{3,85}'),
+        ('Start window', r'\b(?:can |must )?start (?:the )?(?:work from home )?(?:(?:job/internship|internship|job|role) )?(?:between|by|from|on) [^\n.]{3,85}'),
         ('Time commitment', r'\b(?:full|part)[ -]time\b'),
         ('Duration', r'\b\d+\s*(?:months?|weeks?|days?)\b'),
         ('Transport', r'\bown (?:bike|vehicle|motorcycle|two[- ]wheeler|car)\b'),
@@ -122,20 +122,32 @@ def _context(text):
     return '\n'.join(applied), '\n'.join(listed)
 
 
+# Expand only resume evidence. A request for a specific board must not turn
+# into a second requirement for its general category.
+RESUME_ALIASES = {
+    'IoT': ('aiot',), 'Artificial intelligence': ('aiot',),
+    'Microcontrollers': ('esp32', 'esp-32', 'esp 32', 'atmega328p', 'stm32'),
+}
+
+
+def _resume_aliases(skill):
+    return SKILL_ALIASES[skill] + RESUME_ALIASES.get(skill, ())
+
+
 def _fit(text, description, skills, present):
     required = re.search(r'(?ims)^[ \t]*(?:skill\(s\) required|required skills|must[- ]have skills|mandatory skills)\s*:?(.*?)(?=^\s*(?:who can apply|other requirements|perks|preferred skills|nice to have|benefits|responsibilities|about the company)\b|\Z)', description)
     required_text = required[1] if required else ''
     applied, listed = _context(text)
     rows = []
     for skill in skills:
-        aliases = SKILL_ALIASES[skill]
+        aliases = _resume_aliases(skill)
         level = ('Missing' if skill not in present else 'Applied' if _mentions(applied, aliases)
                  else 'Listed' if _mentions(listed, aliases) else 'Learning or interest')
-        rows.append({'skill': skill, 'level': level, 'required': bool(_mentions(required_text, aliases))})
+        rows.append({'skill': skill, 'level': level, 'required': bool(_mentions(required_text, SKILL_ALIASES[skill]))})
     def percent(rows, levels):
         total = sum(1 + row['required'] for row in rows)
         earned = sum(1 + row['required'] for row in rows if row['level'] in levels)
-        return round(100 * earned / total) if total else None
+        return int(100 * earned / total + 0.5) if total else None
     technical = [row for row in rows if row['skill'] != 'Communication']
     coverage = percent(rows, {'Applied', 'Listed'})
     experience = percent(rows, {'Applied'})
@@ -177,7 +189,7 @@ def review_resume(text, description=''):
     ]
     job_text = clean(description)
     job_skills = [skill for skill, aliases in SKILL_ALIASES.items() if _mentions(job_text, aliases)] if description.strip() else []
-    evidence = {skill: _mentions(text, SKILL_ALIASES[skill]) for skill in job_skills}
+    evidence = {skill: _mentions(text, _resume_aliases(skill)) for skill in job_skills}
     present = [skill for skill in job_skills if evidence[skill]]
     missing = [skill for skill in job_skills if not evidence[skill]]
     suggestions = []

@@ -511,6 +511,19 @@ def test_empty_sections_and_unreadable_characters():
     assert result['technical'] is None
 
 
+def test_resume_hardware_and_remote_deadline():
+    from backend.ats import review_resume
+    resume = 'Projects\nAIoT device — Python\nExperience\nCreated a dashboard using an ESP32-CAM.'
+    job = ('Microcontrollers and firmware.\nSkill(s) required\nIoT\nESP32\nWho can apply\n'
+           'Can start the work from home job/internship between 1 Jan and 5 Feb.')
+    review = review_resume(resume, job)
+    assert review['missing_terms'] == ['Firmware']
+    assert review['experience'] == 83
+    assert review['eligibility'][-1]['label'] == 'Start window'
+    assert review_resume('Skills\nMicrocontrollers', 'ESP32')['missing_terms'] == ['ESP32']
+    assert review_resume('Projects\nAIoT device — Python', 'AI')['experience'] == 100
+
+
 def test_paid_first_and_india_exclusions():
     from backend.matching import pay_priority, india_location
     assert pay_priority({'stipend': '₹ 10,000/month'}) > pay_priority({}) > pay_priority({'stipend': 'Unpaid'})
