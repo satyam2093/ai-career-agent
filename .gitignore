@@ -5,6 +5,7 @@ dist/
 build/
 .env
 .DS_Store
+node_modules/
 .venv
 venv/
 *.db

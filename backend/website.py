@@ -420,6 +420,22 @@ def dashboard(response: Response, user=Depends(current_user)):
     return dashboard_matches(read_profile(user))
 
 
+def public_shortlist():
+    # Fixed public topics only. Never query profiles, resumes or alert history.
+    return dashboard_matches({
+        'role': 'Intern', 'location': 'India',
+        'resume': 'python sql machine learning data science data analysis javascript react html css iot'
+    })['jobs']
+
+
+@app.post('/api/internal/paid-internships')
+def refresh_public_shortlist(authorization: str = Header(default='')):
+    secret = os.getenv('ALERT_TRIGGER_SECRET', '')
+    if not secret or not hmac.compare_digest(authorization, 'Bearer ' + secret):
+        raise HTTPException(401, 'Unauthorized')
+    return {'jobs': public_shortlist()}
+
+
 def search_events(payload, reuse_public=False, dashboard=False):
     scraper = ScoutScraper()
     internships = bool(re.search(r'\bintern(?:ship|ships)?\b', payload.role, re.I))

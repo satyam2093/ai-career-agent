@@ -1,4 +1,5 @@
 import {paidDashboard} from './dashboard.js';
+import initial from './initial-listings.js';
 const API_BASE = window.JOB_SCOUT_API || '';
 const $ = id => document.getElementById(id);
 let searchController;
@@ -16,7 +17,7 @@ function handleVerification() {
   $('account').scrollIntoView();
 }
 handleVerification();
-const dashboard = paidDashboard(API_BASE, () => token);
+const dashboard = paidDashboard(API_BASE, () => token, initial);
 async function loadProfile() {
   const response = await fetch(API_BASE + '/api/account/profile', {headers:{Authorization:'Bearer ' + token}});
   if (response.status === 401) {

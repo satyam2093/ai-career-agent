@@ -36,14 +36,22 @@ const PaidListings = (() => {
       return jobs.length ? {at:saved.at, jobs} : null;
     } catch { return null; }
   }
-  return {key, select, read};
+  function publicSnapshot(data, now) {
+    if (!Array.isArray(data?.jobs) || !Number.isFinite(data.at) ||
+        data.at > now + 300000 || now - data.at >= 3 * maxAge) return null;
+    const jobs = select(data.jobs, now);
+    return jobs.length ? {at:data.at, jobs, public:true} : null;
+  }
+  return {key, select, read, publicSnapshot};
 })();
 
-function paidDashboard(apiBase, getToken) {
+function paidDashboard(apiBase, getToken, initial = null) {
   const byId = id => document.getElementById(id);
   const panel = byId('quick'), list = byId('quick-list'), more = byId('quick-more');
   const note = byId('quick-note'), clear = byId('quick-clear');
   let storage, snapshot, request, expanded = false, lastRefresh = 0;
+  let featured = PaidListings.publicSnapshot(initial, Date.now());
+  const publicNote = () => getToken() ? 'Public listings while we check your profile.' : 'Sign in for personalized matches.';
   try { storage = window.localStorage; } catch {}
   function element(tag, value) {
     const el = document.createElement(tag);
@@ -52,11 +60,12 @@ function paidDashboard(apiBase, getToken) {
   }
   function reset() {
     request?.abort();
-    snapshot = null;
+    snapshot = featured;
     expanded = false;
     panel.hidden = true;
     list.replaceChildren();
     try { storage?.removeItem(PaidListings.key); } catch {}
+    if (snapshot) draw(publicNote());
   }
   function draw(message) {
     const jobs = snapshot?.jobs || [];
@@ -64,11 +73,12 @@ function paidDashboard(apiBase, getToken) {
     more.hidden = jobs.length <= 3;
     more.textContent = expanded ? 'Show fewer' : 'Show all ' + jobs.length;
     more.setAttribute('aria-expanded', String(expanded));
-    clear.hidden = !jobs.length;
-    byId('quick-title').textContent = getToken() ? 'Paid matches for you' : 'Recent listings on this device';
+    clear.hidden = !jobs.length || !!snapshot?.public;
+    byId('quick-title').textContent = snapshot?.public ? 'Featured paid internships' :
+      getToken() ? 'Paid matches for you' : 'Recent listings on this device';
     const stamp = snapshot ? new Date(snapshot.at).toLocaleString(undefined,
       {day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}) : '';
-    note.textContent = (stamp ? 'Saved ' + stamp + ' · ' : '') + message;
+    note.textContent = (stamp ? (snapshot.public ? 'Checked ' : 'Saved ') + stamp + ' · ' : '') + message;
     list.replaceChildren(...jobs.slice(0, expanded ? 6 : 3).map(job => {
       const link = element('a', '');
       link.href = job.link;
@@ -89,7 +99,8 @@ function paidDashboard(apiBase, getToken) {
     return true;
   }
   function unavailable() {
-    if (snapshot) draw(getToken() ? 'Refresh unavailable. You can still open these listings.' : 'Sign in to refresh these listings.');
+    if (snapshot?.public) draw(getToken() ? 'Public listings. Personalized matches unavailable.' : publicNote());
+    else if (snapshot) draw(getToken() ? 'Refresh unavailable. You can still open these listings.' : 'Sign in to refresh these listings.');
     else panel.hidden = true;
   }
   async function refresh() {
@@ -98,7 +109,7 @@ function paidDashboard(apiBase, getToken) {
     lastRefresh = Date.now();
     request?.abort();
     const controller = request = new AbortController();
-    draw(snapshot ? 'Updating matches…' : 'Finding paid internships from your saved profile…');
+    draw(snapshot?.public ? publicNote() : snapshot ? 'Updating matches…' : 'Finding paid internships from your saved profile…');
     try {
       const res = await fetch(apiBase + '/api/jobs/dashboard', {
         headers:{Authorization:'Bearer ' + token}, signal:controller.signal, cache:'no-store'
@@ -128,6 +139,17 @@ function paidDashboard(apiBase, getToken) {
   snapshot = PaidListings.read(storage, Date.now());
   if (snapshot) draw(getToken() ? 'Updating matches…' : 'Sign in to refresh your matches.');
   else reset();
+  if (window.publicListings) {
+    window.publicListings.then(data => {
+        const fresh = PaidListings.publicSnapshot(data, Date.now());
+        if (!fresh || (featured && fresh.at <= featured.at)) return;
+        featured = fresh;
+        if (!snapshot || snapshot.public) {
+          snapshot = fresh;
+          draw(publicNote());
+        }
+      }).catch(() => {}); // Public CDN unavailable: keep the embedded or personal cards.
+  }
   return {reset, refresh, unavailable, updateFromSearch(jobs) {
     const confirmed = jobs.filter(job => job.location_status === 'confirmed' && job.shared_terms?.length);
     if (save(confirmed)) request?.abort();

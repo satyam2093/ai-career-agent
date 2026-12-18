@@ -1,5 +1,8 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f5f6f2"><title>Job Scout — Your next move starts here</title><link rel="stylesheet" href="style.css"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f5f6f2"><title>Job Scout — Your next move starts here</title>
+<script>window.publicListings = fetch('/api/paid-internships', {credentials:'omit'}).then(r => r.ok ? r.json() : null).catch(() => null);</script>
+<link rel="modulepreload" href="dashboard.js"><link rel="modulepreload" href="initial-listings.js">
+<link rel="stylesheet" href="style.css"></head>
 <body><div class="app-shell">
 <aside class="sidebar" aria-label="Main navigation"><a class="brand" href="#top"><span class="brand-mark">✳</span><span>job scout<span class="brand-dot">.</span><small>YOUR CAREER COMPANION</small></span></a><p class="nav-label">YOUR WORKSPACE</p><nav><a class="nav-link active" href="#dashboard"><span>◫</span> Dashboard</a><a class="nav-link" href="#opportunities"><span>⌕</span> Find opportunities</a><a id="alerts-nav" class="nav-link" href="#account"><span>◷</span> Daily matches</a><a class="nav-link" href="#account"><span>◉</span> Your profile</a></nav><div class="sidebar-note"><span class="note-icon">✦</span><strong>A little more you.</strong><p>Find roles that fit your skills and make each application count.</p><a href="#workspace">Get started ↗</a></div><div class="sidebar-footer"><span class="status-dot"></span> Your next chapter starts here</div></aside>
 <div class="main-column" id="top"><header class="topbar"><div><span class="topbar-kicker">YOUR CAREER WORKSPACE</span><span class="topbar-title">A clearer path to your next role.</span></div><a class="topbar-link" href="#account">Your account <span>↗</span></a></header><main id="dashboard">

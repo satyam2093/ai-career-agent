@@ -645,3 +645,14 @@ def test_dashboard_no_ai_private_profile_and_public_fields_only():
         assert result.json()['jobs'] == [{k:v for k,v in paid.items() if k != 'description'}]
         llm.assert_not_called()
     assert website.dashboard_matches(dict(profile, resume=''))['state'] == 'setup'
+
+
+def test_public_refresh_requires_scheduler_and_never_reads_an_account():
+    with patch.dict(os.environ, {'ALERT_TRIGGER_SECRET': 'test-only'}), \
+         patch.object(website, 'read_profile', side_effect=AssertionError), \
+         patch.object(website, 'dashboard_matches', return_value={'jobs': []}) as match:
+        path = '/api/internal/paid-internships'
+        assert client.post(path).status_code == 401
+        match.assert_not_called()
+        assert client.post(path, headers={'Authorization':'Bearer test-only'}).json() == {'jobs': []}
+        assert set(match.call_args.args[0]) == {'role','location','resume'}
