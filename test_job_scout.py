@@ -656,3 +656,30 @@ def test_public_refresh_requires_scheduler_and_never_reads_an_account():
         match.assert_not_called()
         assert client.post(path, headers={'Authorization':'Bearer test-only'}).json() == {'jobs': []}
         assert set(match.call_args.args[0]) == {'role','location','resume'}
+
+def test_recent_education_preserves_grouping_and_ambiguous_dates():
+    old = 'First College\nCity\nBSc 2020 - 2023'
+    new = 'Second University\nMSc 2024 - 2026'
+    original = 'Education\n' + old + '\n' + new
+    assert website._education_recent_first(original) == 'Education\n' + new + '\n\n' + old
+    unclear = original + '\nAdditional coursework'
+    assert website._education_recent_first(unclear) == unclear
+
+
+def test_proofreading_preserves_scope_and_qualifications():
+    original = 'Experience\nAssisted with a model that predict trends.\nLearnt Javascript and Mongodb.'
+    revised = website._proofread_experience(original)
+    assert revised == 'Experience\nAssisted with a model that predicts trends.\nLearnt JavaScript and MongoDB.'
+    assert website._proofread_experience(revised) == revised
+
+
+def test_pdf_project_title_and_hierarchy():
+    import fitz
+    text = 'Example Name\nProjects\nDemand Forecast — Python, SQL\nEducation\nExample University — 2024'
+    pdf = website.resume_pdf(website.Resume(text=text), user=USER)
+    with fitz.open(stream=pdf.body, filetype='pdf') as doc:
+        spans = [s for b in doc[0].get_text('dict')['blocks'] for line in b['lines'] for s in line['spans']]
+        assert spans[0]['size'] > spans[1]['size'] > spans[2]['size']
+        assert all('bold' in s['font'].lower() for s in spans[:3])
+        assert 'bold' not in spans[3]['font'].lower()
+        assert 'Demand Forecast — Python, SQL' in doc[0].get_text().replace('\xa0', ' ')

@@ -245,15 +245,17 @@ def resume_pdf(payload: Resume, user=Depends(current_user)):
     if font_path is None:
         raise HTTPException(503, 'PDF download is temporarily unavailable.')
     font = fitz.Font(fontfile=str(font_path))
-    bold = fitz.Font('hebo')
+    bold_path = font_path.with_name('DejaVuSans-Bold.ttf' if font_path.name.startswith('DejaVu') else 'arialbd.ttf')
+    bold = fitz.Font(fontfile=str(bold_path)) if bold_path.exists() else fitz.Font('hebo')
     document = fitz.open()
     try:
         page = document.new_page(width=595, height=842)
         writer = fitz.TextWriter(page.rect)
-        y, left, line_height, size, max_width = 54, 48, 14, 10, 499
+        y, left, line_height, size, max_width = 54, 48, 13.5, 10, 499
         headings = {'education', 'experience', 'work experience', 'projects', 'skills',
                     'skills & interests', 'skills and interests', 'technical skills',
-                    'certifications', 'awards', 'summary', 'profile', 'achievements'}
+                    'certifications', 'awards', 'summary', 'profile', 'achievements',
+                    'professional experience', 'publications', 'volunteering', 'languages', 'interests'}
         # PDF extraction often places a bullet on a line of its own.
         lines = payload.text.splitlines()
         blocks = []
@@ -306,18 +308,32 @@ def resume_pdf(payload: Resume, user=Depends(current_user)):
                 wrapped.append(current)
             return wrapped
 
-        first = True
+        first, in_projects = True, False
         for index, (kind, text) in enumerate(blocks):
             if kind == 'space':
                 if y > 54:
                     y += 5
                 continue
-            face = bold if kind == 'heading' else font
-            font_size = 15 if first else 10.5 if kind == 'heading' else size
+            if kind == 'heading':
+                in_projects = text.rstrip(':').casefold() == 'projects'
+            face = bold if first or kind == 'heading' else font
+            font_size = 19 if first else 12.5 if kind == 'heading' else size
             indent = 12 if kind == 'bullet' else 0
             # Keep the marker and the first line together; indent continuations.
-            wrapped = wrap(text, face, font_size, max_width - indent)
-            before = 5 if kind == 'heading' else 0
+            project = re.match(r'^(.+?) (?:[—–-]|\|) .+', text) if in_projects else None
+            title = project[1] if project else ''
+            if title and bold.text_length(title, fontsize=size) < max_width - indent - 20:
+                # Keep the title and technology list on one searchable text baseline.
+                tail = text[len(title):].split()
+                prefix = ''
+                available = max_width - indent - bold.text_length(title, fontsize=size)
+                while tail and font.text_length(prefix + ' ' + tail[0], fontsize=size) <= available:
+                    prefix += ' ' + tail.pop(0)
+                wrapped = [title + prefix] + wrap(' '.join(tail), font, size, max_width - indent)
+            else:
+                title = ''
+                wrapped = wrap(text, face, font_size, max_width - indent)
+            before = 7 if kind == 'heading' else 0
             needed = before + line_height * len(wrapped)
             if kind == 'heading':
                 needed += line_height * 2
@@ -328,8 +344,14 @@ def resume_pdf(payload: Resume, user=Depends(current_user)):
                 if y > 790:
                     new_page()
                 x = left + (indent if kind == 'bullet' and line_index else 0)
-                writer.append((x, y), line, font=face, fontsize=font_size)
-                y += line_height
+                if title and not line_index:
+                    writer.append((x, y), title, font=bold, fontsize=size)
+                    if line[len(title):]:
+                        writer.append((x + bold.text_length(title, fontsize=size), y),
+                                      line[len(title):], font=font, fontsize=size)
+                else:
+                    writer.append((x, y), line, font=face, fontsize=font_size)
+                y += 22 if first else 17 if kind == 'heading' else line_height
             if first:
                 y += 4
                 first = False
@@ -663,12 +685,57 @@ def _prioritize_resume_section(section, job_text):
     revised = ', '.join(ordered) + trailing
     return section[:match_skills.start(2)] + revised + section[match_skills.end(2):], True
 
+def _education_recent_first(section):
+    """Only sort when every entry ends with an identifiable date."""
+    lines = section.splitlines()
+    entries, pending = [], []
+    for line in lines[1:]:
+        if not pending and not line.strip():
+            continue
+        pending.append(line)
+        end = re.search(r'\b((?:19|20)\d{2}|present|ongoing)\s*$', line, re.I)
+        if not end:
+            continue
+        if not re.search(r'\b(?:19|20)\d{2}\b', line):
+            return section
+        entries.append((int(end[1]) if end[1].isdigit() else 9999, '\n'.join(pending)))
+        pending = []
+    if pending or len(entries) < 2 or len({'\n' in e.strip() for _, e in entries}) > 1:
+        return section
+    ordered = sorted(entries, key=lambda item: item[0], reverse=True)
+    if ordered == entries:
+        return section
+    return lines[0] + '\n' + '\n\n'.join(entry for _, entry in ordered)
+
+
+def _proofread_experience(section):
+    # Only mechanical corrections. Never let generated text replace a claim.
+    rules = [
+        (r'\b(model|system|tool) that predict\b', r'\1 that predicts'),
+        (r'\b(dashboard|application|system)( using [\w.+-]+)? that integrate\b',
+         r'\1\2 that integrates'),
+        (r'\bthat integrates with ([\w -]+) and give real time update of\b',
+         r'that integrates with \1 and gives real-time updates on'),
+        (r'\bdetect [Rr]oad damages\b', 'detect road damage'),
+        (r'\b(crack|pothole) or normal road\b', r'\1s, or is in normal condition'),
+        (r'\b(MERN|MEAN|Python|React) based\b', r'\1-based'),
+        (r'\bE-commerce Website\b', 'e-commerce website'),
+        (r'\bwebsite for shopping clothes\b', 'website for clothing'),
+        (r'\bTraining on (AI|ML) on [Ii]ot\b', r'Training in \1 for IoT'),
+        (r'\bEsp32 cam\b', 'ESP32-CAM'), (r'\besp32\b', 'ESP32'),
+        (r'\bJavascript\b', 'JavaScript'), (r'\bMongodb\b', 'MongoDB'),
+    ]
+    for pattern, correction in rules:
+        section = re.sub(pattern, correction, section)
+    return section
+
+
 @app.post('/api/resume/tailor')
 def tailor(payload: Tailor, user=Depends(current_user)):
     llm = GeminiClient()
     if llm.model is None:
         raise HTTPException(503, "Resume tailoring requires GEMINI_API_KEY on the server.")
-    # Keep every original line in its original section. The model may only
+    # The model may only
     # suggest an ordering of whole sections; it cannot rewrite resume claims.
     section_heading = re.compile(r'^\s*(?:education|(?:work\s+|professional\s+)?experience|projects|(?:technical\s+)?skills(?:\s*(?:&|and)\s*interests)?|certifications|achievements|publications|volunteering|languages|interests)\s*:?[ \t]*$', re.I)
     preamble, sections = [], []
@@ -705,7 +772,21 @@ def tailor(payload: Tailor, user=Depends(current_user)):
     order = [i for i in order if relevant_section(i)] + [i for i in order if not relevant_section(i)]
     prioritized = [_prioritize_resume_section(section, job_text) for section in source_sections]
     did_prioritize = any(changed for _, changed in prioritized)
-    if order == list(range(len(source_sections))) and not did_prioritize:
+    edited = []
+    for index, (section, _) in enumerate(prioritized):
+        heading = section.splitlines()[0].strip().rstrip(':').casefold()
+        if heading == 'education':
+            revised = _education_recent_first(section)
+            note = 'Sorted education by most recent end year.'
+        elif heading in {'experience', 'work experience', 'professional experience'}:
+            revised = _proofread_experience(section)
+            note = 'Corrected grammar and technical capitalization in experience.'
+        else:
+            continue
+        if revised != section:
+            prioritized[index] = (revised, True)
+            edited.append(note)
+    if order == list(range(len(source_sections))) and not did_prioritize and not edited:
         resume = payload.text
         changes = ['Kept your original wording and section order.']
     else:
@@ -716,7 +797,9 @@ def tailor(payload: Tailor, user=Depends(current_user)):
             changes.append('Reordered existing sections for this job.')
         if did_prioritize:
             changes.append('Moved matching original skills or complete project entries earlier.')
-        changes.append('Kept the original wording and qualifications.')
+        changes.extend(edited)
+        if not edited:
+            changes.append('Kept the original wording and qualifications.')
     gaps = result.get('gaps')
     gaps = [item[:500] for item in gaps[:10] if isinstance(item, str) and item.strip()] if isinstance(gaps, list) else []
     return {'resume': resume, 'changes': changes, 'gaps': gaps,
