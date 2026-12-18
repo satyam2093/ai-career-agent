@@ -18,14 +18,14 @@ def internship_card_fields(card):
     for item in card.css('.other_detail_item'):
         heading, body = item.css_first('.item_heading'), item.css_first('.item_body')
         if heading and body:
-            key = labels.get(heading.text(separator=' ', strip=True).lower())
-            value = body.text(separator=' ', strip=True)
+            key = labels.get(' '.join(heading.text(separator=' ').lower().split()))
+            value = ' '.join(body.text(separator=' ').split())
             if key and value:
                 result[key] = value[:200]
     if 'stipend' not in result:
         stipend = card.css_first('.stipend')
         if stipend:
-            result['stipend'] = stipend.text(separator=' ', strip=True)[:200]
+            result['stipend'] = ' '.join(stipend.text(separator=' ').split())[:200]
     return result
 
 class ScoutScraper:
