@@ -51,14 +51,7 @@ async function loadAlerts() {
   const container = $('alerts-list'); container.replaceChildren();
   if (!data.alerts.length) { container.className = 'empty'; container.append(el('h3','No daily matches yet.'), el('p','Enable daily matches and save your profile. Check back after the next search.')); return; }
   container.className = 'job-list';
-  data.alerts.forEach(job => {
-    const card = el('article', '', 'job'); card.append(el('div', job.source || 'Job source', 'source'), el('h3',job.title || 'Untitled role'), el('p',[job.company,job.location].filter(Boolean).join(' · ')), el('p',job.shared_terms.length ? 'Shared resume terms: ' + job.shared_terms.join(', ') : 'Review the listing for relevance.'));
-    listingDetails(card, job);
-    if (job.location_status === 'unverified') card.append(el('p', 'Location unverified — check whether applicants in India are eligible.'));
-    if (job.location_evidence) card.append(el('p', job.location_evidence));
-    if (/^https?:\/\//i.test(job.link)) { const link = el('a','View job ↗'); link.href = job.link; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link); }
-    const button = el('button','Tailor resume ↗'); button.onclick = () => tailor(job, button); card.append(button); container.append(card);
-  });
+  data.alerts.forEach(job => container.append(jobCard(job)));
 }
 $('refresh-alerts').onclick = () => run($('refresh-alerts'), $('alerts-status'), loadAlerts, 'Refreshing matches…');
 async function api(path, body, raw = false) {
@@ -171,6 +164,11 @@ function listingDetails(card, job) {
     const details = el('details', '', 'job-description');
     details.append(el('summary', 'Job description'), el('p', job.description));
     card.append(details);
+  }
+}
+function jobActions(job) {
+  const actions = el('div', '', 'job-actions');
+  if (job.description?.length >= 20) {
     const check = el('button', 'Check compatibility');
     check.onclick = () => {
       $('ats-description').value = job.description;
@@ -178,8 +176,19 @@ function listingDetails(card, job) {
       $('ats-check').click();
       $('ats').scrollIntoView({behavior:'smooth', block:'start'});
     };
-    card.append(check);
+    actions.append(check);
   }
+  if (/^https?:\/\//i.test(job.link)) {
+    const link = el('a', 'View job ↗');
+    link.href = job.link;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    actions.append(link);
+  }
+  const button = el('button', 'Tailor resume ↗', 'job-tailor');
+  button.onclick = () => tailor(job, button);
+  actions.append(button);
+  return actions;
 }
 async function searchLive(payload, cards, signal) {
   const response = await fetch(API_BASE + '/api/jobs/search/stream', {
@@ -253,8 +262,7 @@ function jobCard(job) {
     if (job.location_status === 'confirmed' && /remote|work from home|wfh/i.test(job.location)) card.append(el('p', 'India location supported by the listing. Check all other eligibility requirements.'));
     if (job.location_evidence) card.append(el('p', job.location_evidence));
     if (job.eligibility_text) card.append(el('p', 'Listing’s applicant criteria: ' + job.eligibility_text));
-    const link = el('a','View job ↗'); link.href = job.link; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link);
-    const button = el('button','Tailor resume ↗'); button.onclick = () => tailor(job, button); card.append(button);
+    card.append(jobActions(job));
     return card;
 }
 function tailor(job, button) {
