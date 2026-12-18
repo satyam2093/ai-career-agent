@@ -76,7 +76,76 @@ $('analyze').onclick = () => run($('analyze'), $('analysis'), async () => {
   $('analysis').textContent = [data.summary, data.skills?.length ? 'Skills: ' + data.skills.join(', ') : '', data.roles?.length ? 'Suggested roles: ' + data.roles.join(', ') : ''].filter(Boolean).join('\n');
   if (!$('role').value && data.roles?.length) $('role').value = data.roles[0];
 }, 'Analyzing resume…');
-let atsDraft = '';
+let atsDraft = '', comparisonSource = null;
+const comparison = el('div', '', 'fit-review');
+comparison.hidden = true;
+$('tailored').closest('.resume-editor').before(comparison);
+const pct = n => n == null ? '—' : n + '%';
+function renderFit(root, data, original) {
+  if (!data.requirements) return;
+  const panel = el('div', '', 'fit-panel');
+  const table = el('table', '', 'fit-table');
+  function row(label, values, header=false) {
+    const tr = el('tr');
+    tr.append(el('th', label), ...values.map(value => el(header ? 'th' : 'td', value)));
+    table.append(tr);
+  }
+  const versions = original ? [original, data] : [data];
+  row('Measure', original ? ['Original', 'Tailored'] : ['Score'], true);
+  for (const [key, label] of [['score','ATS structure'], ['compatibility','Job compatibility'],
+      ['technical','Technical skills'], ['coverage','All skills'], ['experience','Applied evidence']]) {
+    if (!original && ['score','compatibility'].includes(key)) continue;
+    row(label, versions.map(d => key === 'score' ? d.score + '/100' : pct(d[key])));
+  }
+  if (original) panel.append(el('h3','Before and after tailoring'));
+  panel.append(table);
+  if (original && ['score','compatibility','technical','coverage','experience'].every(k=>data[k]===original[k]))
+    panel.append(el('p','Scores are unchanged. Reordering the same evidence earns no extra points.'));
+  panel.append(el('p','Compatibility combines 60% skill coverage and 40% applied evidence. Explicitly required skills count twice. Learning and interests earn no points. Technical coverage excludes communication.'));
+  if (data.requirements.length) {
+    const detail = el('details');
+    detail.append(el('summary', 'Review ' + data.requirements.length + ' recognized skills'));
+    const list = el('ul');
+    data.requirements.forEach((item,i) => {
+      const prior = original?.requirements[i]?.level;
+      list.append(el('li', item.skill + (item.required ? ' (required)' : '') + ' · ' +
+        (prior && prior !== item.level ? prior + ' → ' : '') + item.level));
+    });
+    detail.append(list,el('p','Applied means a skill appears in a project or work example. A mention alone cannot establish proficiency.'));
+    panel.append(detail);
+  } else panel.append(el('p','No recognized job skills. Review the listing directly.'));
+  panel.append(el('h4','Eligibility checks'));
+  const list = el('ul');
+  for (const check of data.eligibility) {
+    const li = el('li',check.label + ' · ' + check.detail + ' — ' + check.status);
+    if(check.status === 'Possible mismatch') li.className = 'fit-warning';
+    list.append(li);
+  }
+  panel.append(list, el('p', 'Eligibility is separate from your scores. Verify current location, availability and any additional requirements with the employer.'));
+  root.append(panel);
+}
+function showComparison(data) {
+  comparison.replaceChildren();
+  renderFit(comparison, data, comparisonSource.original);
+  comparison.hidden = false;
+}
+$('tailored').addEventListener('input', () => {
+  if (!comparisonSource) return;
+  const update = el('button', 'Recheck edited resume', 'secondary');
+  const note = el('p','Your draft changed. Recheck it to update the comparison.');
+  comparison.replaceChildren(note, update);
+  update.onclick = () => run(update, note, async () => {
+    const data = await api('/api/resume/ats', {text:$('tailored').value, description:comparisonSource.description});
+    if (comparison.contains(update)) showComparison(data);
+  }, 'Checking draft…');
+});
+$('logout').addEventListener('click', () => {
+  comparisonSource = null;
+  comparison.replaceChildren();
+  $('tailored').value = '';
+  $('tailor-section').hidden = true;
+  $('tailor-info').replaceChildren();
+});
 $('ats-check').onclick = () => run($('ats-check'), $('ats-status'), async () => {
   $('ats-results').hidden = true; $('ats-editor').hidden = true;
   const data = await api('/api/resume/ats', {text:$('resume').value, description:$('ats-description').value});
@@ -87,11 +156,12 @@ $('ats-check').onclick = () => run($('ats-check'), $('ats-status'), async () => 
   $('compat-score').textContent = data.compatibility == null ? '—' : data.compatibility + '%';
   $('compat-note').textContent = !data.job_supplied ? 'Add a job description to compare skills.' :
     !total ? 'No recognized skills to compare.' :
-    data.matched_terms.length + ' of ' + total + ' recognized job skills mentioned. Includes learning and interests. Proficiency and eligibility are not scored.';
+    data.matched_terms.length + ' of ' + total + ' recognized skills mentioned, including learning and interests.';
   const list = $('ats-checklist'); list.replaceChildren();
   data.checks.forEach(check => list.append(el('li', (check.passed ? '✓ ' : '○ ') + check.label + ' · ' + (check.passed ? check.points : 0) + '/' + check.points + ' points' + (check.passed ? '' : ' — ' + check.tip))));
   const keywords = $('ats-keywords'); keywords.replaceChildren();
   if (data.job_supplied) {
+    renderFit(keywords, data);
     keywords.append(el('strong', 'Job-description skill comparison'));
     if (!data.matched_terms.length && !data.missing_terms.length) keywords.append(el('p', 'No supported skill terms were recognized. Review the job requirements yourself.'));
     else {
@@ -271,6 +341,9 @@ function tailor(job, button) {
     const data = await api('/api/resume/tailor', {text:$('resume').value, title:job.title, company:job.company, description});
     $('tailored').value = data.resume; $('selected-job').textContent = [job.title, job.company, 'Stipend / pay: ' + (job.stipend || 'Not specified'), 'Apply by: ' + (job.deadline || 'Not specified')].filter(Boolean).join(' · ');
     $('tailor-info').textContent = [data.changes?.length ? 'Changes: ' + data.changes.join('; ') : '', data.highlights?.skills?.length ? 'Relevant skills from your resume: ' + data.highlights.skills.join(', ') : '', data.highlights?.projects?.length ? 'Relevant projects from your resume:\n' + data.highlights.projects.join('\n') : '', data.gaps?.length ? 'Requirements to review: ' + data.gaps.join('; ') : ''].filter(Boolean).join('\n');
+    comparisonSource = data.comparison ? {original:data.comparison.original, description} : null;
+    comparison.hidden = true;
+    if (comparisonSource) showComparison(data.comparison.tailored);
     $('tailor-section').hidden = false; $('tailor-section').scrollIntoView({behavior:'smooth'});
   }, 'Tailoring resume…');
 }

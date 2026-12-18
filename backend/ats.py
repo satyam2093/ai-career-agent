@@ -11,10 +11,10 @@ SKILL_ALIASES = {
     'MongoDB': ('mongodb', 'mongo db'), 'Machine learning': ('machine learning', 'machine-learning', 'ml'),
     'Artificial intelligence': ('artificial intelligence', 'ai'),
     'Communication': ('effective communication', 'communication skills', 'written communication', 'verbal communication'),
-    'Data visualization': ('data visualization', 'data visualisation', 'data visualizations'),
-    'Data cleaning': ('data cleaning', 'data cleansing', 'cleaning data', 'clean datasets'),
+    'Data visualization': ('data visualization', 'data visualisation', 'data visualizations', 'visualizations', 'visualisations'),
+    'Data cleaning': ('data cleaning', 'data cleansing', 'cleaning data', 'clean datasets', 'clean, and organize datasets'),
     'Descriptive statistics': ('descriptive statistics',),
-    'Model evaluation': ('model evaluation', 'evaluate models', 'model validation'),
+    'Model evaluation': ('model evaluation', 'evaluate models', 'model validation', 'compare model or experiment results', 'evaluation of machine learning'),
     'Matplotlib': ('matplotlib',), 'Seaborn': ('seaborn',),
     'Node.js': ('node.js', 'nodejs'), 'TypeScript': ('typescript',),
     'Docker': ('docker',), 'AWS': ('aws', 'amazon web services'),
@@ -33,6 +33,15 @@ SKILL_ALIASES = {
     'TensorFlow': ('tensorflow',), 'PyTorch': ('pytorch',), 'YOLOv8': ('yolov8',),
     'Streamlit': ('streamlit',), 'IoT': ('iot', 'internet of things'),
     'HTML': ('html',), 'CSS': ('css',),
+    'Arduino': ('arduino',), 'ESP32': ('esp32', 'esp-32', 'esp 32'),
+    'Embedded systems': ('embedded systems', 'embedded system'),
+    'Firmware': ('firmware',), 'Microcontrollers': ('microcontrollers', 'microcontroller', 'mcu'),
+    'Sensor integration': ('sensor integration', 'interface sensors', 'interface various sensors'),
+    'Hardware testing': ('hardware testing', 'testing hardware'),
+    'PCB design': ('pcb design', 'pcb development', 'designing pcb', 'printed circuit board design'),
+    'Gerber files': ('gerber files', 'gerber file'), 'Bill of materials': ('bill of materials', 'bom'),
+    'Troubleshooting': ('troubleshooting', 'troubleshoot'),
+    'C++': ('c++',), 'Raspberry Pi': ('raspberry pi',), 'MQTT': ('mqtt',),
 }
 
 
@@ -58,29 +67,112 @@ def _mentions(text, aliases):
     return list(dict.fromkeys(hits))
 
 
+def _eligibility(text, description):
+    """Surface stated constraints without guessing availability or personal attributes."""
+    results = []
+    location = re.search(r'(?im)^\s*(?:current\s+)?(?:location|city)\s*[:–-]\s*([\w .]+)', text)
+    city = location[1].strip().casefold() if location else ''
+    aliases = {'bengaluru': 'bangalore', 'gurugram': 'gurgaon', 'bombay': 'mumbai'}
+    def add(label, detail, status='Confirm'):
+        results.append({'label': label, 'detail': detail, 'status': status})
+    required = re.search(r'\b(?:are from|must (?:live|reside|be based) in|based in|residents of|from)\s+([a-z]+(?: [a-z]+){0,2}) only\b', description, re.I)
+    if required:
+        target = required[1].strip().casefold()
+        same = aliases.get(city, city) == aliases.get(target, target)
+        add('Location', target.title() + ' only' + (' · Resume lists ' + city.title() if city else ''),
+            'Matches' if same else 'Possible mismatch' if city else 'Confirm')
+    modes = [name for name, pattern in [('Hybrid', r'\bhybrid\b'), ('In office', r'\bin[- ]office\b|\bon[- ]site\b'),
+                                        ('Remote', r'\bwork from home\b|\bremote\b')] if re.search(pattern, description, re.I)]
+    if modes:
+        add('Work arrangement', ' / '.join(modes))
+    for label, pattern in [
+        ('Start window', r'\b(?:can |must )?start (?:the internship )?(?:between|by|from|on) [^\n.]{3,85}'),
+        ('Time commitment', r'\b(?:full|part)[ -]time\b'),
+        ('Duration', r'\b\d+\s*(?:months?|weeks?|days?)\b'),
+        ('Transport', r'\bown (?:bike|vehicle|motorcycle|two[- ]wheeler|car)\b'),
+        ('Minimum experience', r'\b\d+\+?\s+years? (?:of )?(?:relevant |professional )?experience\b'),
+        ('Work authorization', r'\b(?:must be (?:legally )?authorized to work|no visa sponsorship|work permit required)\b[^\n.]{0,60}'),
+    ]:
+        match = re.search(pattern, description, re.I)
+        if match:
+            add(label, match[0])
+    return results
+
+
+def _context(text):
+    applied, listed = [], []
+    section = ''
+    for line in text.splitlines():
+        key = line.strip().casefold().rstrip(':')
+        if key in {'experience', 'employment', 'work experience', 'professional experience', 'projects',
+                   'project experience', 'internships', 'personal projects', 'academic projects'}:
+            section = 'work'
+            continue
+        if key in {'skills', 'technical skills', 'skills & interests', 'skills and interests',
+                   'education', 'interests', 'certifications', 'languages', 'summary', 'profile', 'training'}:
+            section = key
+            continue
+        if section in {'interests', 'training'} or re.search(
+                r'\b(?:interests?|learnt|learned|learning about|currently learning|training (?:in|on)|studying|coursework)\b', line, re.I):
+            continue
+        listed.append(line)
+        if section == 'work' and (re.search(r'\s[—–|]\s', line) or re.search(
+                r'\b(?:built|implemented|developed|designed|assisted|created|tested|used|trained|deployed|analyzed|analysed|integrated|maintained|presented|supported|evaluated)\b', line, re.I)):
+            applied.append(line)
+    return '\n'.join(applied), '\n'.join(listed)
+
+
+def _fit(text, description, skills, present):
+    required = re.search(r'(?ims)^[ \t]*(?:skill\(s\) required|required skills|must[- ]have skills|mandatory skills)\s*:?(.*?)(?=^\s*(?:who can apply|other requirements|perks|preferred skills|nice to have|benefits|responsibilities|about the company)\b|\Z)', description)
+    required_text = required[1] if required else ''
+    applied, listed = _context(text)
+    rows = []
+    for skill in skills:
+        aliases = SKILL_ALIASES[skill]
+        level = ('Missing' if skill not in present else 'Applied' if _mentions(applied, aliases)
+                 else 'Listed' if _mentions(listed, aliases) else 'Learning or interest')
+        rows.append({'skill': skill, 'level': level, 'required': bool(_mentions(required_text, aliases))})
+    def percent(rows, levels):
+        total = sum(1 + row['required'] for row in rows)
+        earned = sum(1 + row['required'] for row in rows if row['level'] in levels)
+        return round(100 * earned / total) if total else None
+    technical = [row for row in rows if row['skill'] != 'Communication']
+    coverage = percent(rows, {'Applied', 'Listed'})
+    experience = percent(rows, {'Applied'})
+    return {'compatibility': round(.6 * coverage + .4 * experience) if rows else None,
+            'technical': percent(technical, {'Applied', 'Listed'}), 'coverage': coverage,
+            'experience': experience, 'requirements': rows,
+            'eligibility': _eligibility(text, description)}
+
+
 def review_resume(text, description=''):
     lines = [line.strip() for line in text.splitlines()]
     normalized = [re.sub(r'\s+', ' ', line).rstrip(':').casefold() for line in lines]
     section_groups = {
         'Education': {'education', 'academic background', 'qualifications'},
         'Skills': {'skills', 'technical skills', 'skills & interests', 'skills and interests'},
-        'Experience or projects': {'experience', 'work experience', 'employment', 'projects', 'project experience'},
+        'Experience or projects': {'experience', 'work experience', 'professional experience', 'employment', 'projects', 'project experience', 'internships'},
     }
     has_email = bool(re.search(r'[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}', text))
     phones = re.findall(r'(?<!\w)\+?\d[\d ()-]{7,}\d(?!\w)', text)
     has_phone = any(10 <= len(re.sub(r'\D', '', phone)) <= 15 for phone in phones)
-    found = {label: any(line in variants for line in normalized) for label, variants in section_groups.items()}
+    headings = set().union(*section_groups.values())
+    nonempty = [s for s in normalized if s]
+    populated = {a for a, b in zip(nonempty, nonempty[1:]) if b not in headings}
+    found = {label: bool(populated & variants) for label, variants in section_groups.items()}
     word_count = len(re.findall(r'\b\w+\b', text))
-    has_bullets = bool(re.search(r'(?m)^\s*[•◦▪‣*\-]\s*\S?', text))
+    has_bullets = bool(re.search(r'(?m)^\s*[•◦▪‣*\-]\s*\w', text))
     checks = [
         {'label': 'Email address', 'points': 15, 'passed': has_email, 'tip': 'Add an email address you check regularly.'},
         {'label': 'Phone number', 'points': 10, 'passed': has_phone, 'tip': 'Add a phone number if you are comfortable sharing it.'},
         *[{'label': label + ' section', 'points': 15, 'passed': passed,
            'tip': 'Use a clear ' + label.lower() + ' heading for relevant information you already have.'}
           for label, passed in found.items()],
-        {'label': 'Resume length', 'points': 15, 'passed': 100 <= word_count <= 1000,
+        {'label': 'Resume length', 'points': 10, 'passed': 100 <= word_count <= 1000,
          'tip': 'Review the length: a concise resume often contains about 100–1,000 words.'},
-        {'label': 'Bullet points', 'points': 15, 'passed': has_bullets,
+        {'label': 'Readable extracted text', 'points': 10, 'passed': not re.search(r'[\ufffd\x00]|\(cid:\d+\)|\S{160}', text),
+         'tip': 'Check for broken characters and unusually long unbroken text in your PDF export.'},
+        {'label': 'Bullet points', 'points': 10, 'passed': has_bullets,
          'tip': 'Use simple bullet points for achievements and responsibilities, where appropriate.'},
     ]
     job_text = clean(description)
@@ -94,7 +186,7 @@ def review_resume(text, description=''):
     if 'Descriptive statistics' in missing:
         suggestions.append('If you summarized a dataset, mention the measures you used, such as averages or percentiles, in that project.')
     for skill in present:
-        if all(re.search(r'\b(?:interests?|learnt|learning about|training on)\b', line, re.I) for line in evidence[skill]):
+        if all(re.search(r'\b(?:interests?|learnt|learned|learning about|training (?:in|on))\b', line, re.I) for line in evidence[skill]):
             suggestions.append(f'{skill} appears in an interest or learning context. Keep that distinction unless you have a specific project to demonstrate it.')
     if present:
         suggestions.append('For this job, consider moving these existing mentions nearer the top: ' + ', '.join(present[:8]) + '. Keep the original context and level, including learning or training.')
@@ -119,7 +211,7 @@ def review_resume(text, description=''):
         else:
             formatted.append(line)
     return {'score': sum(check['points'] for check in checks if check['passed']), 'checks': checks,
-            'compatibility': round(100 * len(present) / len(job_skills)) if job_skills else None,
+            **_fit(text, description, job_skills, present),
             'word_count': word_count, 'job_supplied': bool(description.strip()),
             'matched_terms': present, 'missing_terms': missing,
             'skill_evidence': [{'skill': skill, 'resume_evidence': evidence[skill][:2]} for skill in present],

@@ -469,16 +469,46 @@ def test_search_expands_skills_and_marks_unverified_locations():
     assert not result['jobs'][1]['stipend']
 
 
-def test_compatibility_counts_only_recognized_mentions():
+def test_compatibility_discounts_interests_and_requires_applied_evidence():
     from backend.ats import review_resume
     resume = 'Skills\nPython, SQL\nInterests: Artificial Intelligence'
     result = review_resume(resume, 'Python, AI, effective communication and descriptive statistics')
-    assert result['compatibility'] == 50
+    assert result['coverage'] == 25
+    assert result['experience'] == 0
+    assert result['compatibility'] == 15
     assert result['score'] == review_resume(resume)['score']
     assert 'Communication' in result['missing_terms']
     assert review_resume(resume, 'Join Reducate.ai today')['compatibility'] is None
     assert review_resume(resume, 'Docker')['compatibility'] == 0
     assert review_resume(resume, 'Docker not required')['compatibility'] is None
+
+
+def test_hardware_scoring_and_eligibility_are_independent():
+    from backend.ats import review_resume
+    jd = ('Hybrid position. Firmware development and PCB design.\nSkill(s) required\n'
+          'Arduino\nESP32\nEmbedded Systems\nInternet of Things (IoT)\nWho can apply\n'
+          'Are from Bangalore only. Can start the internship between March and April.\n'
+          'Available for duration of 6 months. Must have own bike.')
+    resume = 'Location - Pune, India\nExperience\nTraining in IoT\nBuilt an ESP32-CAM dashboard.'
+    data = review_resume(resume, jd)
+    assert len(data['requirements']) == 6
+    assert sum(r['required'] for r in data['requirements']) == 4
+    assert data['compatibility'] == data['technical'] == data['experience'] == 20
+    checks = {item['label']: item['status'] for item in data['eligibility']}
+    assert checks['Location'] == 'Possible mismatch'
+    assert checks['Transport'] == checks['Start window'] == checks['Duration'] == 'Confirm'
+    local = review_resume(resume.replace('Pune', 'Bengaluru'), jd)
+    assert local['eligibility'][0]['status'] == 'Matches'
+    assert local['compatibility'] == data['compatibility']
+    assert review_resume('No experience with Arduino', jd)['eligibility'][0]['status'] == 'Confirm'
+
+
+def test_empty_sections_and_unreadable_characters():
+    from backend.ats import review_resume
+    result = review_resume('Candidate\nEducation\nSkills\nProjects\n\ufffd')
+    failed = [c['label'] for c in result['checks'] if not c['passed']]
+    assert {'Skills section', 'Education section', 'Readable extracted text'} <= set(failed)
+    assert result['technical'] is None
 
 
 def test_paid_first_and_india_exclusions():

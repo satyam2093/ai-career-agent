@@ -802,7 +802,12 @@ def tailor(payload: Tailor, user=Depends(current_user)):
             changes.append('Kept the original wording and qualifications.')
     gaps = result.get('gaps')
     gaps = [item[:500] for item in gaps[:10] if isinstance(item, str) and item.strip()] if isinstance(gaps, list) else []
+    def summary(text):
+        review = review_resume(text, payload.description)
+        return {key: review[key] for key in ('score', 'compatibility', 'coverage', 'technical',
+                                              'experience', 'requirements', 'eligibility')}
     return {'resume': resume, 'changes': changes, 'gaps': gaps,
+            'comparison': {'original': summary(payload.text), 'tailored': summary(resume)},
             'highlights': highlights}
 
 app.mount('/', StaticFiles(directory=str(Path(__file__).resolve().parent.parent / 'frontend'), html=True), name='frontend')

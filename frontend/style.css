@@ -39,3 +39,17 @@
 .quick-footer{margin-top:14px}
 #quick button,.quick-footer a{font-weight:600;color:#195740;border:none;background:none;text-decoration:underline;text-underline-offset:3px;padding:5px 0;cursor:pointer}
 @media(max-width:600px){#quick{padding:16px}#quick-list a{padding:13px;gap:4px}}
+.fit-review{margin:0 0 24px;padding:clamp(14px,3vw,30px);background:white;border:1px solid #cfe1d6;border-radius:18px}
+.fit-panel{font-size:14px;color:#234d3e;line-height:1.55;overflow-wrap:anywhere}
+.fit-panel h3,.fit-panel h4{margin:0 0 12px;font-size:18px}
+.fit-panel h4{margin-top:20px}
+.fit-panel ul{padding-left:20px;margin:8px 0}
+.fit-panel li{margin-bottom:5px}
+.fit-panel p{font-size:13px;line-height:1.55;color:#456255;margin:12px 0}
+.fit-panel summary{font-weight:700;cursor:pointer;padding:10px 0}
+.fit-warning{color:#923f13;font-weight:700}
+.fit-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:clamp(13px,1.2vw,16px)}
+.fit-table th,.fit-table td{padding:10px 5px;border-bottom:1px solid #dde9e2;text-align:right}
+.fit-table th:first-child{text-align:left}
+.fit-table tr:first-child{background:#edf6ee}
+.fit-table tr:nth-child(3) td{font-weight:700;color:#156045}
