@@ -20,6 +20,6 @@ if (process.env.VERCEL) {
     .replace('<link rel="stylesheet" href="style.css">', () => '<style>' + css + '</style>')
     .replace('<script src="config.js"></script><script type="module" src="app.js"></script>',
       () => '<script>' + config + js + '</script>');
-  if (!page.includes('<style>') || !page.includes('job-scout.paid.v1')) throw Error('Missing inline dashboard');
+  if (!page.includes('<style>') || !/job-scout\.paid\.v\d+/.test(js) || !page.includes(js)) throw Error('Missing inline dashboard');
   fs.writeFileSync('frontend/index.html', page);
 }
