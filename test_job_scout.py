@@ -796,3 +796,7 @@ def test_uncertain_eligibility_stays_visible_and_past_start_window_is_hidden():
     assert not website._screen(dict(description="Can start the internship between 1st Jan'20 and 2nd Feb'20"), review)
     assert not website._screen(dict(description='Python', eligibility_text='Are from Bangalore only'), review)
     assert website._screen(dict(description='Are from Bangalore only'), website.listing_reviewer('Skills\nPython'))
+    assert not website._screen(dict(description='4. are from Nagercoil only'), review)
+    assert not website._screen(dict(description='Are from Coimbatore, Erode, Madurai, Salem only'), review)
+    assert website._screen(dict(description='Are from Bangalore, Patna, Pune only'), review)
+    assert website._screen(dict(description='Are from Bihar only'), review)

@@ -88,16 +88,23 @@ def _eligibility(text, description):
     def add(label, detail, status='Confirm'):
         results.append({'label': label, 'detail': detail, 'status': status})
     criteria = ' '.join(description.split())
+    # Boards often supply an explicit list of towns outside the city dictionary.
+    # Avoid treating a country, region, or academic requirement as a city.
+    towns = re.search(r'\b(?:are from|candidates from|applicants from) ([a-z][a-z ,/-]{1,280}?) only\b', criteria, re.I)
     targets = {next(g for g in m.groups() if g).casefold() for m in _LOCAL.finditer(criteria)}
-    if len(targets) == 1:
-        target = targets.pop()
-        same = aliases.get(city, city) == aliases.get(target, target)
+    if towns:
+        choices = [part.strip().casefold() for part in re.split(r',|/|\b(?:and|or)\b', towns[1], flags=re.I) if part.strip()]
+        if choices and all(re.fullmatch(r'[a-z-]+(?: [a-z-]+){0,2}', part) for part in choices):
+            targets = set(choices)
+    if targets:
+        same = aliases.get(city, city) in {aliases.get(target, target) for target in targets}
         flexible = re.search(r'\b(?:relocat\w*|willing to move|or nearby|or surrounding)\b', criteria, re.I)
-        alternative = re.search(rf'\b{target}\s*(?:,|/|or\b|and\b)\s*(?:{_CITIES})\b', criteria, re.I)
-        add('Location', target.title() + ' only' + (' · Resume lists ' + city.title() if city else ''),
-            'Matches' if same else 'Possible mismatch' if city and not flexible and not alternative else 'Confirm')
-    elif targets:
-        add('Location', 'Check the listed cities')
+        alternative = not towns and any(re.search(rf'\b{target}\s*(?:,|/|or\b|and\b)\s*(?:{_CITIES})\b', criteria, re.I) for target in targets)
+        region = re.search(r'\b(?:india|indian|state|region|ncr|district|nearby|surrounding|background|college|university|'
+                           r'maharashtra|karnataka|bihar|kerala|tamil nadu|telangana|gujarat|punjab|odisha|'
+                           r'pradesh|west bengal|rajasthan|haryana|assam|jharkhand|goa|uttarakhand)\b', ' '.join(targets))
+        add('Location', ', '.join(sorted(targets)).title() + ' only' + (' · Resume lists ' + city.title() if city else ''),
+            'Matches' if same else 'Possible mismatch' if city and not (flexible or alternative or region) else 'Confirm')
     modes = [name for name, pattern in [('Hybrid', r'\bhybrid\b'), ('In office', r'\bin[- ]office\b|\bon[- ]site\b'),
                                         ('Remote', r'\bwork from home\b|\bremote\b')] if re.search(pattern, description, re.I)]
     if modes:
