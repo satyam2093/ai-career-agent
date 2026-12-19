@@ -828,3 +828,5 @@ def test_start_date_appears_once_with_separate_criteria():
     assert website._screen(job, website.listing_reviewer('Skills\nPython'))
     assert job['confirm'] == [start, '6 months']
     assert website.review_resume('Skills\nPython', job['eligibility_text'])['eligibility'][0]['detail'] == start
+    part_time = start.replace('the internship', 'the part time job/internship')
+    assert website.review_resume('Skills\nPython', part_time + ' 3. duration of 6 months')['eligibility'][0]['detail'] == part_time
