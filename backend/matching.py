@@ -77,6 +77,24 @@ def pay_priority(job):
         return 2
     return 1
 
+def remote_monthly_floor(job):
+    """Compare only explicit monthly INR offers for strong, fully remote internships."""
+    if (not is_internship(job) or (job.get('compatibility') or 0) < 70
+            or job.get('location_status') != 'confirmed'):
+        return 0
+    location = clean(job.get('location', ''))
+    if not re.search(r'\b(?:remote|work from home|wfh)\b', location) or re.search(
+            r'\b(?:hybrid|in[- ]office|on[- ]site|not remote)\b', location):
+        return 0
+    pay = clean(job.get('stipend', '')).replace(',', '').strip()
+    if re.search(r'\b(?:up to|upto|performance|commissions?|incentives?|variable)\b', pay):
+        return 0
+    amount = r'(?:₹|inr\b|rs\.?)\s*'
+    match = re.match(amount + r'(\d+)(?:\.00)?(?:\s*[-–—]\s*(?:' + amount +
+                     r')?\d+(?:\.00)?)?\s*(?:/\s*(?:month|mo)|per month|monthly)\b', pay)
+    return int(match[1]) if match and len(match[1]) <= 8 else 0
+
+
 def internship_tier(job, role):
     if not re.search(r'\bintern(?:ship|ships)?\b', role.lower()):
         return 0

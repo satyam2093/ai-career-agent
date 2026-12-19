@@ -10,7 +10,7 @@ import json
 import re
 import requests
 from selectolax.lexbor import LexborHTMLParser
-from backend.matching import pay_priority, is_internship, expired
+from backend.matching import pay_priority, is_internship, expired, remote_monthly_floor
 from urllib.parse import urlparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from fastapi.responses import StreamingResponse
@@ -190,7 +190,7 @@ def _order(job):
     paid = job['pay_rank'] == 2
     confirmed = job.get('location_status') == 'confirmed'
     score = job['compatibility'] if job['compatibility'] is not None else -1
-    return (paid, score, confirmed) if paid else (paid, confirmed, job['pay_rank'], score)
+    return (paid, job.get('remote_priority', 0), score, confirmed) if paid else (paid, confirmed, job['pay_rank'], score)
 
 
 def _screen(job, review):
@@ -199,8 +199,10 @@ def _screen(job, review):
     criteria = job.get('eligibility_text') or ''
     fit = review(description)
     checks = fit['eligibility']
-    if criteria and criteria not in ' '.join(description.split()):
-        checks += [item for item in review(criteria)['eligibility'] if item not in checks]
+    if criteria and ' '.join(criteria.split()) not in ' '.join(description.split()):
+        labels = {item['label'] for item in checks}
+        checks += [item for item in review(criteria)['eligibility']
+                   if item['label'] not in labels or item['status'] == 'Possible mismatch']
     for item in checks:
         if item['status'] == 'Possible mismatch':
             return False
@@ -211,6 +213,7 @@ def _screen(job, review):
                 return False
     job['compatibility'] = fit['compatibility']
     job['pay_rank'] = pay_priority(job)
+    job['remote_priority'] = remote_monthly_floor(job) if job['pay_rank'] == 2 else 0
     job['confirm'] = [item['detail'] for item in checks if item['status'] == 'Confirm']
     return True
 
@@ -223,6 +226,7 @@ def list_alerts(user=Depends(current_user)):
         result = [alert_payload(a) for a in alerts]
         india = profile and profile.location.strip().lower() == 'india'
         review = listing_reviewer(profile.resume if profile else '')
+        last_run = profile.last_alert_date if profile else ''
     legacy = [i for i, job in enumerate(result) if 'stipend' not in job and
               job['link'].startswith('https://internshala.com/internship/detail/')][:10]
     if legacy:
@@ -236,7 +240,7 @@ def list_alerts(user=Depends(current_user)):
             job['location_status'] = india_location(job)
     screened = [job for job in result if _screen(job, review)]
     screened.sort(key=lambda j: (_order(j), j['created_at']), reverse=True)
-    return {'alerts': screened, 'excluded': len(result) - len(screened)}
+    return {'alerts': screened, 'excluded': len(result) - len(screened), 'last_run': last_run}
 @app.get('/api/health')
 def health():
     return {"status": "ok"}

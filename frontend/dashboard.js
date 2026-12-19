@@ -100,7 +100,7 @@ function paidDashboard(apiBase, getToken, initial = null) {
     scores = new Map(jobs.map((job, i) => [job.link, values?.[i] ?? job.compatibility]));
     snapshot = {at, jobs:picks};
     try { storage?.setItem(PaidListings.key, JSON.stringify(snapshot)); } catch {}
-    draw('Highest compatibility first. Confirm remaining requirements with the employer.');
+    draw('Remote matches at 70% or above lead by minimum monthly stipend in INR. Confirm eligibility before applying.');
     return true;
   }
   function unavailable() {

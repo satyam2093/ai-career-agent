@@ -110,7 +110,7 @@ def _eligibility(text, description):
     if modes:
         add('Work arrangement', ' / '.join(modes))
     for label, pattern in [
-        ('Start window', r'\b(?:can |must )?start (?:the )?(?:work from home )?(?:(?:job/internship|internship|job|role) )?(?:between|by|from|on) [^\n.]{3,85}'),
+        ('Start window', r'\b(?:can |must )?start (?:the )?(?:work from home )?(?:(?:job/internship|internship|job|role) )?(?:between|by|from|on) [^\n.]{3,85}?(?=\s+\d+[.)]\s|[.\n]|$)'),
         ('Time commitment', r'\b(?:full|part)[ -]time\b'),
         ('Duration', r'\b\d+\s*(?:months?|weeks?|days?)\b'),
         ('Transport', r'\bown (?:bike|vehicle|motorcycle|two[- ]wheeler|car)\b'),

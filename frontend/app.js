@@ -50,6 +50,10 @@ async function loadAlerts() {
   const data = await response.json();
   const container = $('alerts-list'); container.replaceChildren();
   $('alerts-status').textContent = data.excluded ? data.excluded + ' hidden due to location or start dates.' : '';
+  const history = $('alert-history') || el('p', '', 'hint');
+  history.id = 'alert-history';
+  history.textContent = data.last_run ? 'Last successful daily search · ' + data.last_run + ' (IST)' : 'No completed daily search yet.';
+  container.before(history);
   if (!data.alerts.length) { container.className = 'empty'; container.append(el('h3','No daily matches yet.'), el('p','Enable daily matches and save your profile. Check back after the next search.')); return; }
   container.className = 'job-list';
   data.alerts.forEach(job => container.append(jobCard(job)));
@@ -218,7 +222,7 @@ $('search').onclick = () => run($('search'), $('status'), async () => {
   } finally {
     searchController = null;
   }
-  $('status').textContent = (/\bintern(?:ship|ships)?\b/i.test(payload.role) ? 'Paid internships first, sorted by resume compatibility. ' : '') +
+  $('status').textContent = (/\bintern(?:ship|ships)?\b/i.test(payload.role) ? 'Remote matches at 70% or above lead by minimum monthly stipend in INR. Other paid internships follow by compatibility. ' : '') +
     (data.excluded ? data.excluded + ' hidden due to location or start dates. ' : '') +
     (data.ranking_method === 'AI-assisted' ? 'AI helped break ties. ' : '') +
     'Sources checked: ' + Object.keys(data.sources).length + '.';
@@ -304,7 +308,9 @@ async function searchLive(payload, cards, signal) {
           }
           const card = jobCard(event.job);
           cards.set(event.job.link, card);
-          const next = Array.from($('jobs').children).find(node => Number(node.dataset.fit) < Number(card.dataset.fit));
+          const next = Array.from($('jobs').children).find(node =>
+            Number(node.dataset.priority) < Number(card.dataset.priority) ||
+            (node.dataset.priority === card.dataset.priority && Number(node.dataset.fit) < Number(card.dataset.fit)));
           $('jobs').insertBefore(card, next || null);
           showMatchCount(cards.size);
           $('count').textContent = cards.size + ' FOUND SO FAR';
@@ -341,6 +347,7 @@ function renderJobs(jobs, cards) {
 function jobCard(job) {
     const card = el('article', '', 'job'); card.append(el('div',job.source || 'Job source','source'), el('h3',job.title || 'Untitled role'), el('p',[job.company, job.location].filter(Boolean).join(' · ')), el('p',job.shared_terms.length ? 'Shared resume terms: ' + job.shared_terms.join(', ') : 'Review the listing for relevance.'));
     card.dataset.fit = String(job.compatibility ?? -1);
+    card.dataset.priority = String(job.remote_priority || 0);
     const fit = Number.isInteger(job.compatibility) ? job.compatibility + '% compatible' : 'Compatibility unknown';
     const pay = ['Unpaid', 'Pay unconfirmed', 'Paid'][job.pay_rank];
     card.prepend(el('div', [pay, fit].filter(Boolean).join(' · '), 'job-fit'));
@@ -349,7 +356,12 @@ function jobCard(job) {
     if (job.location_status === 'unverified') card.append(el('p', 'Location unverified — check whether applicants in India are eligible.'));
     if (job.location_status === 'confirmed' && /remote|work from home|wfh/i.test(job.location)) card.append(el('p', 'India location supported by the listing. Check all other eligibility requirements.'));
     if (job.location_evidence) card.append(el('p', job.location_evidence));
-    if (job.eligibility_text) card.append(el('p', 'Listing’s applicant criteria: ' + job.eligibility_text));
+    const compact = text => (text || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (job.eligibility_text && !compact(job.description).includes(compact(job.eligibility_text))) {
+      const criteria = el('details', '', 'job-description');
+      criteria.append(el('summary', 'Applicant criteria'), el('p', job.eligibility_text));
+      card.append(criteria);
+    }
     card.append(jobActions(job));
     return card;
 }

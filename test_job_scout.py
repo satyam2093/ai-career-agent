@@ -212,6 +212,9 @@ def test_website_alerts_are_private_deduplicated_and_honour_opt_out():
         daily_alerts.run()
         daily_alerts.run()
         assert search.call_count == 1
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        assert client.get('/api/alerts').json()['last_run'] == datetime.now(ZoneInfo('Asia/Kolkata')).date().isoformat()
         saved = client.get('/api/alerts').json()['alerts'][0]
         for key in ('shared_terms', 'stipend', 'duration', 'deadline'):
             assert saved[key] == job[key]
@@ -800,3 +803,28 @@ def test_uncertain_eligibility_stays_visible_and_past_start_window_is_hidden():
     assert not website._screen(dict(description='Are from Coimbatore, Erode, Madurai, Salem only'), review)
     assert website._screen(dict(description='Are from Bangalore, Patna, Pune only'), review)
     assert website._screen(dict(description='Are from Bihar only'), review)
+
+
+def test_remote_stipend_floor_and_compatibility_cutoff():
+    from backend.matching import remote_monthly_floor
+    base = dict(title='Python Intern', location='Work from home', location_status='confirmed',
+                stipend='₹ 15,000 - 27,000 /month', compatibility=76, pay_rank=2)
+    assert remote_monthly_floor(base) == 15000
+    for change in [dict(compatibility=69), dict(location='Hybrid / Remote'),
+                   dict(location_status='unverified'), dict(stipend='₹ 50,000 lump sum'),
+                   dict(stipend='Up to ₹ 50,000 /month'), dict(stipend='₹ 30,000 /month + incentives')]:
+        assert remote_monthly_floor({**base, **change}) == 0
+    jobs = [dict(base, location='Delhi', compatibility=100), base,
+            dict(base, stipend='INR 25,000 per month', compatibility=70)]
+    for job in jobs:
+        job['remote_priority'] = remote_monthly_floor(job)
+    assert [j['compatibility'] for j in sorted(jobs, key=website._order, reverse=True)] == [70, 76, 100]
+
+
+def test_start_date_appears_once_with_separate_criteria():
+    start = "can start the internship between 12th Dec'39 and 16th Jan'40"
+    job = dict(description='Python internship\n2. ' + start + '\n3. available for 6 months',
+               eligibility_text='Who can apply 2. ' + start + ' 3. duration of 6 months')
+    assert website._screen(job, website.listing_reviewer('Skills\nPython'))
+    assert job['confirm'] == [start, '6 months']
+    assert website.review_resume('Skills\nPython', job['eligibility_text'])['eligibility'][0]['detail'] == start
